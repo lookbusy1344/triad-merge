@@ -107,11 +107,11 @@ fn a_chord_bound_to_find_opens_the_focused_panes_search(cx: &mut TestAppContext)
     bindings.apply(Keybind::parse("ctrl+j=find", Platform::CURRENT).expect("the line reads"));
     let files = Files::new(SEARCH_LEFT, SEARCH_RIGHT);
     let (left, right) = (files.file(Side::Left, false), files.file(Side::Right, false));
-    let (opening, _finished) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
         merge_app::init_with(&bindings, cx);
-        let finished = Finished::install(cx);
-        (merge_app::diff_window::open(left, right, DiffSettings::default(), cx), finished)
+        let settings = DiffSettings::default();
+        merge_app::diff_window::open(left, right, settings, common::unrecorded(), cx)
     });
     let (window, view) = common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);

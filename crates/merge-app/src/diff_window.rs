@@ -87,7 +87,7 @@ use crate::window::{
 };
 use crate::wrap::Wrap;
 use crate::{
-    Cancel, CopyAsPatch, CopyDifferenceAsPatch, Find, GoToMoveEnd, NextDifference,
+    Cancel, CopyAsPatch, CopyDifferenceAsPatch, Find, Finish, GoToMoveEnd, NextDifference,
     PreviousDifference, Redo, Save, SaveAndExit, ToggleCollapseUnchanged, ToggleOriginColumn,
     ToggleSoftWrap, ToggleSyntax, ToggleUnified, ToggleWhitespace, Typography, Undo, alert,
     ignore_closed_view,
@@ -563,6 +563,8 @@ impl ScrollTarget {
 }
 
 pub struct DiffWindow {
+    /// Where the end of the window goes.
+    finish: Finish,
     chrome: Chrome,
     host: Host,
     menu_bar: crate::menu_bar::WindowMenu,
@@ -713,11 +715,12 @@ enum Waiting {
 }
 
 /// Open a diff window. The task fails with [`crate::OpenError::Window`] when the platform refuses a
-/// window.
+/// window. The end of the window goes to `finish`.
 pub fn open(
     left: DiffFile,
     right: DiffFile,
     settings: DiffSettings,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<DiffWindow> {
     crate::apply_theme(settings.theme, &settings.colours, cx);
@@ -726,7 +729,7 @@ pub fn open(
         ..crate::menu_bar::window_options()
     };
     crate::window::open_window(options, cx, move |window, cx| {
-        let view = build(left, right, &settings, window, cx);
+        let view = build(left, right, &settings, finish, window, cx);
         show(&view, window, cx);
         view
     })
@@ -737,10 +740,11 @@ pub(crate) fn build(
     left: DiffFile,
     right: DiffFile,
     settings: &DiffSettings,
+    finish: Finish,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DiffWindow> {
-    let view = cx.new(|cx| DiffWindow::new([left, right], settings, window, cx));
+    let view = cx.new(|cx| DiffWindow::new([left, right], settings, finish, window, cx));
     view.update(cx, |this, cx| {
         // Also records each pane's filler rows, which the edge bar marks.
         this.set_spacers(cx);
@@ -838,6 +842,7 @@ impl DiffWindow {
     fn new(
         mut files: [DiffFile; 2],
         settings: &DiffSettings,
+        finish: Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -894,6 +899,7 @@ impl DiffWindow {
         let origin_column =
             OriginColumn::new(SIDES.len(), 0, settings.origin_column, settings.revision_id);
         Self {
+            finish,
             chrome: settings.chrome,
             host: Host::default(),
             menu_bar: crate::menu_bar::WindowMenu::new(cx),

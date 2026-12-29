@@ -193,8 +193,7 @@ pub struct HistoryWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the history window on `start`, take over the app's [`crate::Finish`] so each diff window it
-/// opens comes back to it, and list the versions. `exit` ends the run.
+/// Open the history window on `start` and list the versions. `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
@@ -225,7 +224,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| HistoryWindow::compared(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.listed(Ok(listed), cx),
             None => this.refresh(cx),
@@ -332,7 +330,8 @@ impl HistoryWindow {
             ..crate::run::diff_settings(title, options, base, origins, Some(RepoKind::Jj))
         };
         self.loading = true;
-        let opening = conflict_view::open(left, right, settings, cx);
+        let finish = tool_window::finish_to(cx.weak_entity(), |this, _, cx| this.compared(cx));
+        let opening = conflict_view::open(left, right, settings, finish, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();
     }

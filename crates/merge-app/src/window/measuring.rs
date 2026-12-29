@@ -7,7 +7,7 @@ use merge_core::merge3::Source;
 use merge_view::nav;
 
 use crate::measure::{self, Mode, Report, Run};
-use crate::{ExitCode, finish, strings};
+use crate::{ExitCode, strings};
 
 use super::MergeWindow;
 
@@ -52,7 +52,7 @@ impl MergeWindow {
             }
             self.journal.cancel();
             self.session.end_journal();
-            finish(ExitCode::Cancelled, cx);
+            self.finish.call(ExitCode::Cancelled, cx);
             return;
         }
         // The merge window takes only its own modes (`Measure::parse`).

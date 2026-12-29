@@ -340,3 +340,17 @@ fn the_unified_pane_opens_on_the_difference_that_holds_the_lines(cx: &mut TestAp
     // Unified line 7, `7`, starts at byte 2 + 2 + 4 + 4 × 2 = 16.
     assert_eq!(unified_caret(cx, &o), 16);
 }
+
+#[gpui_kit::test]
+fn each_of_two_open_windows_reports_its_own_end(cx: &mut TestAppContext) {
+    let files = [Files::new("a\n", "b\n"), Files::new("c\n", "d\n")];
+    let [first, second] = files.each_ref().map(|files| open(cx, files));
+    press(cx, &first, "secondary-w");
+    cx.run_until_parked();
+    assert_eq!(first.finished.codes(), [ExitCode::Resolved]);
+    assert_eq!(second.finished.codes(), []);
+    press(cx, &second, "secondary-w");
+    cx.run_until_parked();
+    assert_eq!(first.finished.codes(), [ExitCode::Resolved]);
+    assert_eq!(second.finished.codes(), [ExitCode::Resolved]);
+}

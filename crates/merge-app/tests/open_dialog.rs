@@ -29,14 +29,34 @@ fn inputs() -> TempDir {
 }
 
 fn opened(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<OpenDialog>) {
-    common::open_rendered(cx, |cx| open_dialog(WindowSettings::default(), cx))
+    let (window, view, _) = opened_recording(cx);
+    (window, view)
+}
+
+fn opened_recording(
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<OpenDialog>, common::Finished) {
+    let finished = common::Finished::default();
+    let (window, view) = common::open_rendered(cx, |cx| {
+        open_recording(WindowSettings::default(), finished.finish(), cx)
+    });
+    (window, view, finished)
 }
 
 fn open_dialog(settings: WindowSettings, cx: &mut App) -> Opening<OpenDialog> {
+    open_recording(settings, common::unrecorded(), cx)
+}
+
+fn open_recording(
+    settings: WindowSettings,
+    finish: merge_app::Finish,
+    cx: &mut App,
+) -> Opening<OpenDialog> {
     merge_app::open_dialog::open(
         settings,
         merge_session::repository::Discovery::default(),
         NO_WATCH,
+        finish,
         cx,
     )
 }
@@ -308,11 +328,22 @@ fn choose_fills_a_slot_from_the_platform_picker(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn closing_the_dialog_cancels(cx: &mut TestAppContext) {
-    let (window, _view) = opened(cx);
-    let finished = cx.update(common::Finished::install);
+    let (window, _view, finished) = opened_recording(cx);
     let mut visual = VisualTestContext::from_window(window, cx);
     assert!(visual.simulate_close());
     assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+}
+
+#[gpui_kit::test]
+fn the_window_that_the_dialog_starts_reports_its_end(cx: &mut TestAppContext) {
+    let dir = inputs();
+    let (dialog, _view, finished) = opened_recording(cx);
+    fill_all(cx, dialog, dir.path());
+    common::click_and_wait(cx, dialog, START_ID);
+    let (merge, _) = common::only_window::<MergeWindow>(cx);
+    assert_eq!(finished.codes(), []);
+    common::press_and_wait(cx, merge, "secondary-q");
+    assert_eq!(finished.codes(), [ExitCode::Resolved]);
 }
 
 #[gpui_kit::test]

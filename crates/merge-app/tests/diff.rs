@@ -122,14 +122,26 @@ fn open_files_with(
     right: DiffFile,
     settings: &DiffSettings,
 ) -> Opened {
-    let finished = cx.update(|cx| {
-        common::init(cx);
-        Finished::install(cx)
-    });
+    let finished = Finished::default();
     let settings = settings.clone();
-    let (window, view) =
-        common::open_rendered(cx, |cx| merge_app::diff_window::open(left, right, settings, cx));
+    let (window, view) = common::open_rendered(cx, |cx| {
+        merge_app::diff_window::open(left, right, settings, finished.finish(), cx)
+    });
     Opened { window, view, finished }
+}
+
+/// Open the window on `files`, and run `at_end` when it finishes.
+fn open_observed(
+    cx: &mut TestAppContext,
+    files: &Files,
+    at_end: impl Fn(ExitCode) + 'static,
+) -> Opened {
+    let [left, right] = [Side::Left, Side::Right].map(|side| files.file(side, false));
+    let finish = merge_app::Finish::new(move |code, _| at_end(code));
+    let (window, view) = common::open_rendered(cx, |cx| {
+        merge_app::diff_window::open(left, right, DiffSettings::default(), finish, cx)
+    });
+    Opened { window, view, finished: Finished::default() }
 }
 
 fn open(cx: &mut TestAppContext, files: &Files) -> Opened {

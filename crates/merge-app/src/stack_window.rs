@@ -102,8 +102,7 @@ pub struct StackWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the stack window on `start`, take over the app's [`crate::Finish`] so each merge window it
-/// opens comes back to it, and list the commits. `exit` ends the run.
+/// Open the stack window on `start` and list the commits. `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
@@ -124,9 +123,8 @@ pub fn start(
     crate::window::then_update(opening, cx, begin)
 }
 
-/// Take over the app's [`crate::Finish`] for `view`, and list the commits.
+/// List the commits of `view`.
 fn begin(view: &Entity<StackWindow>, cx: &mut App) {
-    tool_window::on_finish(view, StackWindow::merged, cx);
     view.update(cx, |this, cx| match this.start.listed.take() {
         Some(listed) => this.listed(Ok(listed), cx),
         None => this.refresh(cx),
@@ -293,7 +291,8 @@ impl StackWindow {
             crate::resolve_queue::window_settings(opened, &root, repo, self.start.settings.clone());
         let settings = WindowSettings { notice: notice.map(SharedString::from), ..settings };
         self.loading = true;
-        let opening = crate::window::open(doc, settings, cx);
+        let finish = tool_window::finish_to(cx.weak_entity(), Self::merged);
+        let opening = crate::window::open(doc, settings, finish, cx);
         tool_window::receive(
             opening,
             move |this, opened, cx| this.opened(opened, change, path, cx),

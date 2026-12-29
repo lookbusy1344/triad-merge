@@ -30,7 +30,7 @@ use crate::pick_list::{self, State};
 use crate::run::ToolDiff;
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
-use crate::{ExitCode, ignore_closed_view, strings};
+use crate::{ExitCode, Finish, ignore_closed_view, strings};
 use gpui_kit::SharedString;
 use merge_session::diff_tool::ToolPair;
 use merge_session::resolve::ConflictPair;
@@ -111,8 +111,7 @@ pub struct DirWindow {
     selection: pick_list::Selection,
 }
 
-/// Open the directory window on `start`, take over the app's [`crate::Finish`] so each diff window
-/// it opens comes back to it, and list the files. `exit` ends the run.
+/// Open the directory window on `start` and list the files. `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
@@ -144,7 +143,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, |view, _, cx| DirWindow::compared(view, cx), cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(InterdiffListing { root, interdiff, files }) => {
                 this.arrived_list(
@@ -340,12 +338,13 @@ pub(crate) fn open_loaded(
     diff: DiffOptions,
     base: WindowSettings,
     watch: bool,
+    finish: Finish,
     cx: &mut App,
 ) -> conflict_view::Opening {
     match loaded {
-        LoadedFile::Text(loaded) => open_diff(*loaded, diff, base, watch, cx),
+        LoadedFile::Text(loaded) => open_diff(*loaded, diff, base, watch, finish, cx),
         LoadedFile::Image(pair) => {
-            let opening = image_window::open(pair, &base, cx);
+            let opening = image_window::open(pair, &base, finish, cx);
             cx.spawn(async move |_| {
                 opening.await.map(|(window, view)| (window, Opened::Image(view)))
             })
@@ -360,6 +359,7 @@ pub(crate) fn open_diff(
     diff: DiffOptions,
     base: WindowSettings,
     watch: bool,
+    finish: Finish,
     cx: &mut App,
 ) -> conflict_view::Opening {
     let ToolDiff { left, right, origins, kind, title, temporary, merge } = loaded;
@@ -369,7 +369,7 @@ pub(crate) fn open_diff(
         merge: merge.map(|source| Box::new(ConflictMerge::new(source, base.clone()))),
         ..crate::run::diff_settings(title, diff, base, origins, kind)
     };
-    conflict_view::open(left, right, settings, cx)
+    conflict_view::open(left, right, settings, finish, cx)
 }
 
 /// The sides for `file` of a [`Source::Changes`] listing: the file at the listing's
@@ -596,7 +596,8 @@ impl DirWindow {
         };
         let (diff, base) = (self.start.diff.clone(), self.start.settings.clone());
         self.loading = true;
-        let opening = open_loaded(loaded, diff, base, self.start.watch, cx);
+        let finish = tool_window::finish_to(cx.weak_entity(), |this, _, cx| this.compared(cx));
+        let opening = open_loaded(loaded, diff, base, self.start.watch, finish, cx);
         tool_window::receive(opening, Self::opened, cx);
         cx.notify();
     }

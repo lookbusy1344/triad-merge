@@ -63,7 +63,7 @@ fn the_toggle_shows_and_hides_the_results_whitespace(cx: &mut TestAppContext) {
 fn the_setting_opens_every_pane_with_whitespace_shown(cx: &mut TestAppContext) {
     let settings = WindowSettings { whitespace: Visibility::Shown, ..WindowSettings::default() };
     let (_, view) = crate::common::open_rendered(cx, |cx| {
-        merge_app::open(doc("a\tb", "a\tb", "a\tb"), settings, cx)
+        merge_app::open(doc("a\tb", "a\tb", "a\tb"), settings, crate::common::unrecorded(), cx)
     });
     assert!(result_shows_whitespace(cx, &view));
     // The tab runs from column 1 to the stop at 4; the last line has no newline.

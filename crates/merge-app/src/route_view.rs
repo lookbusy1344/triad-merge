@@ -42,7 +42,7 @@ use crate::file_list::{self, Count, Counted, Dot, FileEvent, FileList, Marks, Ro
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::WindowSettings;
-use crate::{NextDifference, PreviousDifference, strings};
+use crate::{Finish, NextDifference, PreviousDifference, strings};
 
 actions!(
     route_view,
@@ -709,7 +709,7 @@ impl RouteView {
             layout: merge_config::settings::DiffLayout::SideBySide,
             ..crate::run::diff_settings(title, options, directed(base), None, Some(RepoKind::Jj))
         };
-        let diff = diff_window::build(left, right, &settings, window, cx);
+        let diff = diff_window::build(left, right, &settings, Finish::of_part(), window, cx);
         let clicks = cx.subscribe(&diff, move |this, _, clicked: &MarkClicked, cx| {
             this.mark_clicked(file, *clicked, cx);
         });

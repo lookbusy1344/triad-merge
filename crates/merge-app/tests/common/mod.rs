@@ -5,7 +5,7 @@
 use gpui_kit::base::input::DisplayMap;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext};
-use merge_app::{ExitCode, MergeWindow, Opening, WindowSettings};
+use merge_app::{ExitCode, Finish, MergeWindow, Opening, WindowSettings};
 use merge_core::document::MergeDocument;
 pub use merge_core::testing::{doc, text, three};
 use vcs_jj::testing::{Committed, Fixture};
@@ -16,7 +16,7 @@ pub fn init(cx: &mut App) {
 }
 
 pub fn open(cx: &mut TestAppContext, doc: MergeDocument) -> (AnyWindowHandle, Entity<MergeWindow>) {
-    open_rendered(cx, |cx| merge_app::open(doc, WindowSettings::default(), cx))
+    open_rendered(cx, |cx| merge_app::open(doc, WindowSettings::default(), unrecorded(), cx))
 }
 
 /// The window `opening` gives, once the platform has opened it.
@@ -195,13 +195,16 @@ pub fn open_with(
     doc: MergeDocument,
     settings: &WindowSettings,
 ) -> (AnyWindowHandle, Entity<MergeWindow>, Finished) {
-    let finished = cx.update(|cx| {
-        init(cx);
-        Finished::install(cx)
-    });
+    let finished = Finished::default();
     let settings = settings.clone();
-    let (window, view) = open_rendered(cx, |cx| merge_app::open(doc, settings, cx));
+    let (window, view) =
+        open_rendered(cx, |cx| merge_app::open(doc, settings, finished.finish(), cx));
     (window, view, finished)
+}
+
+/// The [`Finish`] of a window whose end no test reads.
+pub fn unrecorded() -> Finish {
+    Finished::default().finish()
 }
 
 /// The exit codes a window finished with, in order.
@@ -209,14 +212,10 @@ pub fn open_with(
 pub struct Finished(std::rc::Rc<std::cell::RefCell<Vec<merge_app::ExitCode>>>);
 
 impl Finished {
-    /// Record finishes in place of exiting the process.
-    pub fn install(cx: &mut App) -> Self {
-        let finished = Self::default();
-        let record = finished.clone();
-        cx.set_global(merge_app::Finish::new(move |code, _| {
-            record.record(code);
-        }));
-        finished
+    /// Records the end of a window in place of exiting the process.
+    pub fn finish(&self) -> Finish {
+        let record = self.clone();
+        Finish::new(move |code, _| record.record(code))
     }
 
     fn record(&self, code: ExitCode) {

@@ -105,8 +105,7 @@ struct Unchanged {
     commits: HashSet<CommitId>,
 }
 
-/// Open the evolog window on `start`, take over the app's [`crate::Finish`] so each diff
-/// window it opens comes back to it, and list the versions. `exit` ends the run.
+/// Open the evolog window on `start` and list the versions. `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
@@ -137,7 +136,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, version_files::finished, cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => this.listed(Ok(listed), cx),
             None => this.refresh(cx),

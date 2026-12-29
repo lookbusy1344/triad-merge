@@ -15,10 +15,10 @@ use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
-    FocusHandle, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Render, Role, SharedString, Size, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Task, TestSupportExt as _, Window, WindowBounds, WindowOptions, canvas, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render, Role,
+    SharedString, Size, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
+    TestSupportExt as _, WeakEntity, Window, WindowBounds, WindowOptions, canvas, div, px,
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
@@ -145,17 +145,16 @@ pub(crate) fn raise(child: Option<AnyWindowHandle>, cx: &mut App) -> bool {
     true
 }
 
-/// Run the callback once the child releases its window borrow.
-pub(crate) fn on_finish<V: 'static>(
-    view: &Entity<V>,
+/// The [`Finish`] of a child window of `view`: run `finish` on `view` once the child releases
+/// its window borrow.
+pub(crate) fn finish_to<V: 'static>(
+    view: WeakEntity<V>,
     finish: impl Fn(&mut V, ExitCode, &mut Context<V>) + Clone + 'static,
-    cx: &mut App,
-) {
-    let view = view.downgrade();
-    cx.set_global(Finish::new(move |code, cx| {
+) -> Finish {
+    Finish::new(move |code, cx| {
         let (view, finish) = (view.clone(), finish.clone());
         cx.defer(move |cx| ignore_closed_view(view.update(cx, |view, cx| finish(view, code, cx))));
-    }));
+    })
 }
 
 pub(crate) fn receive<V: 'static, T: 'static>(

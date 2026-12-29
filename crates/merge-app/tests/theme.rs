@@ -89,6 +89,6 @@ fn the_absorb_window_holds_the_theme_setting(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_open_dialog_holds_the_theme_setting(cx: &mut TestAppContext) {
     holds_its_theme(cx, |settings, cx| {
-        open_dialog::open(settings, Discovery::default(), NO_WATCH, cx)
+        open_dialog::open(settings, Discovery::default(), NO_WATCH, crate::common::unrecorded(), cx)
     });
 }

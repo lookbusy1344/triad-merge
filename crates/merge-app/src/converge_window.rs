@@ -276,9 +276,8 @@ pub struct ConvergeWindow {
     files: VersionFiles,
 }
 
-/// Open the converge window on `start`, take over the app's [`crate::Finish`] so each window
-/// it opens comes back to it, and list the changes. `report` prints what a write did, and
-/// `exit` ends the run.
+/// Open the converge window on `start` and list the changes. `report` prints what a write did,
+/// and `exit` ends the run.
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(
@@ -323,7 +322,6 @@ pub fn start(
         },
     );
     crate::window::then_update(opening, cx, move |view, cx| {
-        tool_window::on_finish(view, version_files::finished, cx);
         view.update(cx, |this, cx| match this.start.listed.take() {
             Some(listed) => {
                 this.propose(&listed);

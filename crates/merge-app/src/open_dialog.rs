@@ -26,7 +26,7 @@ use crate::decorations::{self, Fit};
 use crate::diff_window::{self, DiffFile, DiffLookup, Origin};
 use crate::load_error::LoadError;
 use crate::window::{Opening, WindowSettings};
-use crate::{ExitCode, alert, finish, ignore_closed_view, run, strings, toolbar};
+use crate::{ExitCode, Finish, alert, ignore_closed_view, run, strings, toolbar};
 
 const ROOT_ID: &str = "open-dialog";
 const WINDOW_WIDTH: Pixels = px(440.);
@@ -136,6 +136,8 @@ pub struct OpenDialog {
     /// How a diff finds its repository.
     discovery: Discovery,
     watch: bool,
+    /// Where the end of the dialog, or of the window it starts, goes.
+    finish: Finish,
     /// The inputs loading off the UI thread; Start waits for them.
     loading: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -158,7 +160,7 @@ enum Load {
 }
 
 /// Opens the window of the inputs a [`Load`] loaded.
-type Opener = Box<dyn FnOnce(&mut App) -> Task<Result<(), LoadError>> + Send>;
+type Opener = Box<dyn FnOnce(Finish, &mut App) -> Task<Result<(), LoadError>> + Send>;
 
 impl Load {
     /// Read the inputs, find their repository and merge them.
@@ -176,7 +178,9 @@ impl Load {
                     file_names: FileNames::three_way(&files.base, &files.left, &files.right),
                     ..settings
                 };
-                Ok(Box::new(move |cx| opened(crate::window::open(doc, settings, cx), cx)))
+                Ok(Box::new(move |finish, cx| {
+                    opened(crate::window::open(doc, settings, finish, cx), cx)
+                }))
             }
             Self::Diff { left, right, settings, discovery, watch } => {
                 let cwd = settings.cwd.as_deref();
@@ -202,7 +206,9 @@ impl Load {
                     watch,
                     ..run::diff_settings(None, diff_options, settings, Some(origins), kind)
                 };
-                Ok(Box::new(move |cx| opened(diff_window::open(left, right, settings, cx), cx)))
+                Ok(Box::new(move |finish, cx| {
+                    opened(diff_window::open(left, right, settings, finish, cx), cx)
+                }))
             }
         }
     }
@@ -215,13 +221,15 @@ fn opened<V: 'static>(opening: Opening<V>, cx: &mut App) -> Task<Result<(), Load
 
 /// Open the dialog. The merge window it starts gets `settings`, with the output slot's path;
 /// the diff window gets their text, colour and scroll settings, and watches its files when
-/// `watch` is set (spec §6.1).
+/// `watch` is set (spec §6.1). The end of the dialog, or of the window it starts, goes to
+/// `finish`.
 ///
 /// The task fails with [`crate::OpenError::Window`] when the platform refuses a window.
 pub fn open(
     settings: WindowSettings,
     discovery: Discovery,
     watch: bool,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<OpenDialog> {
     crate::apply_theme(settings.theme, &settings.colours, cx);
@@ -236,11 +244,12 @@ pub fn open(
     crate::window::open_window(options, cx, move |window, cx| {
         window.set_window_title(&strings::open_title(Mode::default()));
         // Closing the dialog cancels: nothing is written.
-        window.on_window_should_close(cx, |_, cx| {
-            finish(ExitCode::Cancelled, cx);
+        let cancelled = finish.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            cancelled.call(ExitCode::Cancelled, cx);
             true
         });
-        cx.new(|cx| OpenDialog::new(settings, discovery, watch, window, cx))
+        cx.new(|cx| OpenDialog::new(settings, discovery, watch, finish, window, cx))
     })
 }
 
@@ -249,6 +258,7 @@ impl OpenDialog {
         settings: WindowSettings,
         discovery: Discovery,
         watch: bool,
+        finish: Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -271,6 +281,7 @@ impl OpenDialog {
             settings,
             discovery,
             watch,
+            finish,
             loading: None,
             _subscriptions: subscriptions,
         }
@@ -317,9 +328,10 @@ impl OpenDialog {
             }
         };
         self.error = None;
+        let finish = self.finish.clone();
         self.loading = Some(cx.spawn_in(window, async move |this, cx| {
             let loaded = cx.background_spawn(async move { load.run() }).await;
-            let opening = match cx.update(|_, cx| loaded.map(|open| open(cx))) {
+            let opening = match cx.update(|_, cx| loaded.map(|open| open(finish, cx))) {
                 Ok(opening) => opening,
                 Err(closed) => return ignore_closed_view::<()>(Err(closed)),
             };
@@ -495,8 +507,9 @@ impl Render for OpenDialog {
         let danger = cx.theme().danger;
         let dark = cx.theme().is_dark();
         // As the platform's close request does: cancel, writing nothing.
-        let close = |window: &mut Window, cx: &mut App| {
-            finish(ExitCode::Cancelled, cx);
+        let finish = self.finish.clone();
+        let close = move |window: &mut Window, cx: &mut App| {
+            finish.call(ExitCode::Cancelled, cx);
             window.remove_window();
         };
         let title = strings::open_title(self.mode);

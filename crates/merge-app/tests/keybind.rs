@@ -53,8 +53,9 @@ impl Opened {
         let (opening, finished) = cx.update(|cx| {
             gpui_kit::init(cx);
             merge_app::init_with(&bindings, cx);
-            let finished = Finished::install(cx);
-            (merge_app::open(document, WindowSettings::default(), cx), finished)
+            let finished = Finished::default();
+            let settings = WindowSettings::default();
+            (merge_app::open(document, settings, finished.finish(), cx), finished)
         });
         let (window, view) = crate::common::opened(cx, opening);
         act(cx, window, TestWindowExt::render_frame);

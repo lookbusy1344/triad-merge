@@ -70,7 +70,13 @@ fn open_diff_with(cx: &mut TestAppContext, settings: DiffSettings) -> AnyWindowH
     };
     let opening = cx.update(|cx| {
         crate::common::init(cx);
-        merge_app::diff_window::open(file("left", "a\nb\n"), file("right", "a\nB\n"), settings, cx)
+        merge_app::diff_window::open(
+            file("left", "a\nb\n"),
+            file("right", "a\nB\n"),
+            settings,
+            crate::common::unrecorded(),
+            cx,
+        )
     });
     let (window, _) = crate::common::opened(cx, opening);
     act(cx, window, TestWindowExt::render_frame);

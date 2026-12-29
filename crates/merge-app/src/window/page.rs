@@ -20,6 +20,7 @@ use crate::pick_list::{self, State};
 use crate::strings;
 
 use super::{MergeWindow, WindowSettings};
+use crate::Finish;
 
 /// The versions' roles, by side.
 const ROLES: [Role; 2] = [Role::Parent, Role::Change];
@@ -61,6 +62,7 @@ pub(crate) struct PageFrame {
     pub sidebar: AnyView,
     /// The one window's size, which every page keeps.
     pub fit: Fit,
+    pub finish: Finish,
     /// The path's two versions, when it has no lines to choose from.
     pub versions: Option<[Version; 2]>,
 }
@@ -100,7 +102,8 @@ impl MergeWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let PageContent { document, rows, restored } = content;
-        let mut this = Self::new(document, PaneSet::LeftRight, rows, settings, window, cx);
+        let mut this =
+            Self::new(document, PaneSet::LeftRight, rows, settings, frame.finish, window, cx);
         this.fit = frame.fit;
         let whole = frame.versions.map(|versions| Whole {
             versions,

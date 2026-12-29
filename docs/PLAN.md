@@ -32,7 +32,12 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 Performance has the highest priority.
 
 1. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-2. Prepare 1.0.
+2. Let another GPUI application open the windows of triad in its own process. Each window reports its end to its own opener (`DESIGN.md` §A6.4). The remaining work, in order:
+   - Open a `WindowForm` in an `App` that runs, with typed errors and no exit of the process.
+   - Make the menus, theme and keys of the application optional.
+   - Add the `triad-embed` crate, with an example host.
+   - Write the instructions for a host.
+3. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 

@@ -115,7 +115,7 @@ use crate::tones::{Palette, Tones};
 use crate::toolbar::{self, Badge, BadgeForm, Labels, PICKS, Tool, Toolbar};
 use crate::wrap::Wrap;
 use crate::{
-    Cancel, CarryMovedEdit, ClearChoice, DropDuplicate, GoToLine, GoToMoveEnd, LINE_HEIGHT,
+    Cancel, CarryMovedEdit, ClearChoice, DropDuplicate, Finish, GoToLine, GoToMoveEnd, LINE_HEIGHT,
     NextConflict, NextDifference, PickSelectedLines, PreviousConflict, PreviousDifference, Redo,
     TakeBase, TakeLeft, TakeLeftAllUnresolved, TakeLeftThenRight, TakeRight,
     TakeRightAllUnresolved, TakeRightThenLeft, TakeSortedUnion, TakeWholeLeft, TakeWholeRight,
@@ -855,6 +855,8 @@ pub struct MergeWindow {
     notice: Option<SharedString>,
     /// The window's title while this view shows.
     window_title: SharedString,
+    /// Where the end of the window goes.
+    finish: Finish,
     /// The diff this window stands in for, and its view once Show as diff built it.
     stands_for: Option<Box<StandIn>>,
     diff_view: Option<Entity<DiffWindow>>,
@@ -952,8 +954,13 @@ fn selecting(doc: &MergeDocument) -> bool {
 }
 
 /// Open a merge window. The task fails with [`OpenError`] when the panes do not fit the merge
-/// or the platform refuses a window.
-pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Opening<MergeWindow> {
+/// or the platform refuses a window. The end of the window goes to `finish`.
+pub fn open(
+    doc: MergeDocument,
+    settings: WindowSettings,
+    finish: Finish,
+    cx: &mut App,
+) -> Opening<MergeWindow> {
     crate::apply_theme(settings.theme, &settings.colours, cx);
     let base = settings.base_pane && !selecting(&doc);
     let panes = default_panes(&doc).with_base(base, doc.inputs());
@@ -967,7 +974,7 @@ pub fn open(doc: MergeDocument, settings: WindowSettings, cx: &mut App) -> Openi
     let options =
         WindowOptions { window_bounds: Some(window_bounds), ..crate::menu_bar::window_options() };
     open_window(options, cx, move |window, cx| {
-        let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, window, cx));
+        let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, finish, window, cx));
         show(&view, window, cx);
         view.update(cx, |this, cx| {
             for command in settings.proposed {
@@ -1064,6 +1071,7 @@ impl MergeWindow {
         panes: PaneSet,
         rows: RowMap,
         settings: &WindowSettings,
+        finish: Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1165,6 +1173,7 @@ impl MergeWindow {
             limit: settings.limit,
             notice: settings.notice.clone(),
             window_title: crate::diff_window::window_title(settings.title.as_deref()),
+            finish,
             stands_for: settings.stands_for.clone(),
             diff_view: None,
             inherited,
@@ -4316,7 +4325,10 @@ impl MergeWindow {
         let Some(stand_in) = self.stands_for.as_deref() else {
             return;
         };
-        let diff = self.diff_view.get_or_insert_with(|| stand_in.build(window, cx)).clone();
+        let diff = self
+            .diff_view
+            .get_or_insert_with(|| stand_in.build(self.finish.clone(), window, cx))
+            .clone();
         let this = cx.entity();
         diff.update(cx, |diff, _| diff.stand_for(this));
         crate::conflict_view::swap(&diff, window, cx);

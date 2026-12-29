@@ -140,16 +140,19 @@ impl Finder {
     }
 }
 
-/// Take over the app's [`Finish`], so each save opens the next file, and open the first.
+/// Open the first file. The end of its window opens the next.
 pub fn start(queue: Queue, cx: &mut App) {
-    let queue = Rc::new(RefCell::new(queue));
-    let finished = Rc::clone(&queue);
-    cx.set_global(Finish::new(move |code, cx| {
-        let queue = Rc::clone(&finished);
+    advance(&Rc::new(RefCell::new(queue)), cx);
+}
+
+/// The [`Finish`] of each window of `queue`.
+fn finish(queue: &Rc<RefCell<Queue>>) -> Finish {
+    let queue = Rc::clone(queue);
+    Finish::new(move |code, cx| {
+        let queue = Rc::clone(&queue);
         // The finishing window is still borrowed; close it once that ends.
         cx.defer(move |cx| saved(&queue, code, cx));
-    }));
-    advance(&queue, cx);
+    })
 }
 
 /// The window of `opened`, run from `cwd`: titled by its path, saving to its working-tree
@@ -241,7 +244,7 @@ fn arrived(queue: &Rc<RefCell<Queue>>, found: Found, cx: &mut App) {
         window_settings(next.opened, &state.finder.cwd, next.repo, state.settings.clone());
     drop(state);
     queue.borrow_mut().finder.opened.push(next.file);
-    let opening = crate::window::open(doc, settings, cx);
+    let opening = crate::window::open(doc, settings, finish(queue), cx);
     let queue = Rc::clone(queue);
     cx.spawn(async move |cx| {
         let opened = opening.await;

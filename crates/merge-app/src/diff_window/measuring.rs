@@ -6,7 +6,7 @@ use gpui_kit::{Context, EntityInputHandler as _, Window};
 use merge_view::diff::middle_change;
 
 use crate::measure::{Measure, Measurement, Report};
-use crate::{ExitCode, finish, strings};
+use crate::{ExitCode, strings};
 
 use super::{DiffWindow, SIDES};
 
@@ -54,7 +54,7 @@ impl DiffWindow {
             for line in report.to_string().lines() {
                 eprintln!("{}: {line}", strings::MEASURE);
             }
-            finish(ExitCode::Cancelled, cx);
+            self.finish.call(ExitCode::Cancelled, cx);
             return;
         }
         if !self.measuring.typed {
@@ -68,7 +68,7 @@ impl DiffWindow {
         let Some(side) = SIDES.into_iter().find(|&side| !self.pane(side).read_only) else {
             eprintln!("{}: both sides are read-only; measuring nothing", strings::MEASURE);
             self.measuring.measurement = Measurement::new(None);
-            finish(ExitCode::Cancelled, cx);
+            self.finish.call(ExitCode::Cancelled, cx);
             return;
         };
         let first = self.measuring.measurement.running().is_some_and(|run| run.actions() == 0);

@@ -80,7 +80,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use gpui_kit::{
-    App, Bounds, Global, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds, actions, px,
+    App, Bounds, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds, actions, px,
 };
 
 pub use id_chip::{CopyIds, chip_id};
@@ -252,8 +252,9 @@ commands!(
 // The top panes' copy and select all (spec §5). Their keys are fixed, as the editors' are.
 actions!(triad, [CopyInput, SelectAllInput]);
 
-/// What happens when a window finishes with an exit code (spec §6.2). [`run`] exits the
-/// process; tests record the code.
+/// What happens when a window finishes with an exit code (spec §6.2). Each window holds its
+/// own, so windows open at one time end apart. The owner closes the window: [`run`] exits the
+/// process, a parent window removes its child, and tests record the code.
 #[derive(Clone)]
 pub struct Finish(Rc<FinishFn>);
 
@@ -263,17 +264,15 @@ impl Finish {
     pub fn new(finish: impl Fn(ExitCode, &mut App) + 'static) -> Self {
         Self(Rc::new(finish))
     }
-}
 
-impl Global for Finish {}
+    /// The end of a view that is a part of another window, which ends in its place.
+    pub(crate) fn of_part() -> Self {
+        Self::new(|code, _| tracing::error!(?code, "a part of a window asked to finish"))
+    }
 
-/// End the session with `code`, through the [`Finish`] set for the app.
-pub(crate) fn finish(code: ExitCode, cx: &mut App) {
-    if let Some(Finish(finish)) = cx.try_global::<Finish>().cloned() {
-        finish(code, cx);
-    } else {
-        tracing::error!(?code, "no finish handler is set; quitting");
-        cx.quit();
+    /// End the window with `code`.
+    pub(crate) fn call(&self, code: ExitCode, cx: &mut App) {
+        (self.0)(code, cx);
     }
 }
 

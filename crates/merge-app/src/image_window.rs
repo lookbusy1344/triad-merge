@@ -24,7 +24,7 @@ use crate::decorations::Fit;
 use crate::pick_list;
 use crate::tool_window::{self, SIDE};
 use crate::window::{HEADING_HEIGHT, Opening};
-use crate::{ExitCode, strings};
+use crate::{ExitCode, Finish, strings};
 use merge_core::merge3::{LEFT, RIGHT};
 
 /// The key context of the panes, where Escape closes the window.
@@ -259,10 +259,11 @@ pub fn start(
 }
 
 /// Open the window on `pair` with `settings`' theme, as a diff window opens: its end goes
-/// through the app's [`crate::Finish`].
+/// to `finish`.
 pub(crate) fn open(
     pair: DecodedPair,
     settings: &crate::WindowSettings,
+    finish: Finish,
     cx: &mut App,
 ) -> Opening<ImageWindow> {
     let start_with = ImageStart {
@@ -271,7 +272,7 @@ pub(crate) fn open(
         theme: settings.theme,
         colours: settings.colours,
     };
-    start(start_with, crate::finish, cx)
+    start(start_with, move |code, cx| finish.call(code, cx), cx)
 }
 
 impl ImageWindow {

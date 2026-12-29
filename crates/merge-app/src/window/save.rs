@@ -10,7 +10,7 @@ use merge_session::session::{CannotSave, SaveJob};
 
 use crate::recovery::Journaled as _;
 use crate::strings::prompt;
-use crate::{ExitCode, Save, SaveAndExit, SaveCopyAs, finish, ignore_closed_view, strings};
+use crate::{ExitCode, Save, SaveAndExit, SaveCopyAs, ignore_closed_view, strings};
 
 use super::{GO_AHEAD, MergeWindow, alert, closing_label, failed_label, undone_title};
 
@@ -54,7 +54,7 @@ impl MergeWindow {
                 let detail = crate::error_text::describe(error.error());
                 // The save wrote the journal first; a failed write tries again.
                 self.write_journal(cx);
-                Self::save_failed(undone, after, detail, window, cx);
+                self.save_failed(undone, after, detail, window, cx);
             }
             Next::Saved(_) => {
                 let doc = self.session.document();
@@ -206,12 +206,13 @@ impl MergeWindow {
     pub(super) fn exit(&mut self, code: ExitCode, window: &mut Window, cx: &mut Context<Self>) {
         let code = self.ending(code);
         let Some(copying) = self.copying.take() else {
-            finish(code, cx);
+            self.finish.call(code, cx);
             return;
         };
+        let finish = self.finish.clone();
         cx.spawn_in(window, async move |_, cx| {
             copying.await;
-            ignore_closed_view(cx.update(|_, cx| finish(code, cx)));
+            ignore_closed_view(cx.update(|_, cx| finish.call(code, cx)));
         })
         .detach();
     }
@@ -232,7 +233,7 @@ impl MergeWindow {
         self.journal.cancel();
         let job = match self.session.start_save(after) {
             Ok(job) => job,
-            Err(CannotSave::NoOutput) => return Self::fail(&prompt::no_output(), window, cx),
+            Err(CannotSave::NoOutput) => return self.fail(&prompt::no_output(), window, cx),
             Err(CannotSave::Saving | CannotSave::Ended | CannotSave::ReadOnly) => return,
         };
         self.set_saving(true, cx);
@@ -466,6 +467,7 @@ impl MergeWindow {
     /// on as `after` says, save a copy, keep editing, or quit with 3 (spec §6.2). The window
     /// stays open until the user saves or quits; the journal holds the work meanwhile.
     pub(super) fn save_failed(
+        &self,
         undone: Undone,
         after: After,
         detail: String,
@@ -479,6 +481,7 @@ impl MergeWindow {
         let answer =
             window.prompt(PromptLevel::Critical, &undone_title(undone), Some(&detail), &labels, cx);
         let handle = window.window_handle();
+        let finish = self.finish.clone();
         cx.spawn(async move |this, cx| {
             let answer = answer.await.ok().and_then(|answer| answers.get(answer).copied());
             let next = ending::failure_answered(answer, undone, after);
@@ -493,7 +496,7 @@ impl MergeWindow {
             if !handled {
                 cx.update(|cx| {
                     eprintln!("{}: {detail}", strings::PROGRAM);
-                    finish(ExitCode::Error, cx);
+                    finish.call(ExitCode::Error, cx);
                 });
             }
         })
@@ -501,7 +504,7 @@ impl MergeWindow {
     }
 
     /// Report an error on stderr and in an alert, then finish with 3.
-    pub(super) fn fail(detail: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn fail(&self, detail: &str, window: &mut Window, cx: &mut Context<Self>) {
         tracing::error!(detail, "cannot save");
         eprintln!("{}: {detail}", strings::PROGRAM);
         let answer = window.prompt(
@@ -511,10 +514,11 @@ impl MergeWindow {
             &[prompt::button(prompt::quit())],
             cx,
         );
+        let finish = self.finish.clone();
         cx.spawn(async move |_, cx| {
             // Quit, or the alert closing with the window, finishes alike.
             let _ = answer.await;
-            cx.update(|cx| finish(ExitCode::Error, cx));
+            cx.update(|cx| finish.call(ExitCode::Error, cx));
         })
         .detach();
     }

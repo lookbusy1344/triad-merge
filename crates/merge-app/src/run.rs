@@ -124,9 +124,7 @@ pub fn run(form: WindowForm) -> ExitCode {
             run_select(&select, listing, &repo, base, errors, bindings)
         }
         Window::Resolve(resolve) => run_resolve(resolve, repo, base, errors, bindings),
-        Window::OpenDialog => launch(bindings, move |cx| {
-            opened(open_dialog::open(base, repo.discovery().clone(), WATCH_FILES, cx), cx)
-        }),
+        Window::OpenDialog => run_open_dialog(&repo, base, bindings),
         Window::Diff(diff) => run_diff(diff, repo, base, errors, bindings, started),
         Window::DiffDirs(diff) => {
             let source = Source::Dirs {
@@ -160,6 +158,14 @@ pub fn run(form: WindowForm) -> ExitCode {
         }
         Window::Split(split) => run_split(split, listing, &repo, working_dir(dir), base, bindings),
     }
+}
+
+/// The dialog that asks for the files of a merge or a diff (spec §6.1).
+fn run_open_dialog(repo: &RunRepository, base: WindowSettings, bindings: KeyBindings) -> ExitCode {
+    let discovery = repo.discovery().clone();
+    launch(bindings, move |cx| {
+        opened(open_dialog::open(base, discovery, WATCH_FILES, exiting(), cx), cx)
+    })
 }
 
 /// `edit LEFT RIGHT OUTPUT` (spec §6.1): the merge window, choosing which changes to keep, or
@@ -236,7 +242,7 @@ fn run_edit_tree(
     let settings =
         WindowSettings { title: edit.title.clone(), journal_name: Some(journal_name), ..base };
     let start = TreeStart { tree, repo: repo.kind(), settings, errors, proposed: BTreeMap::new() };
-    launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
+    launch(bindings, move |cx| opened(tree_window::start(start, exiting(), cx), cx))
 }
 
 /// `stage`, `unstage` and `discard` (spec §7.6): the window that lists the changed files.
@@ -252,7 +258,7 @@ fn run_select(
         return report("the selection has no changes to open");
     };
     let start = tree_window::git_start(select.action, selection, repo, base, errors);
-    launch(bindings, move |cx| opened(tree_window::start(start, cx), cx))
+    launch(bindings, move |cx| opened(tree_window::start(start, exiting(), cx), cx))
 }
 
 /// `diff [PATH] --since OLD [-r REV]` (spec §7.5.4): with a path, the diff window on the
@@ -492,7 +498,7 @@ fn run_diff(
         Ok(DiffInput::Images(pair)) => {
             let pair = pair.decode();
             return launch(bindings, move |cx| {
-                opened(crate::image_window::open(pair, &base, cx), cx)
+                opened(crate::image_window::open(pair, &base, exiting(), cx), cx)
             });
         }
         Ok(DiffInput::Other(read)) => read,
@@ -740,7 +746,7 @@ fn launch_merge(
     bindings: KeyBindings,
 ) -> ExitCode {
     launch(bindings, move |cx| {
-        let opening = crate::window::open(doc, settings, cx);
+        let opening = crate::window::open(doc, settings, exiting(), cx);
         let opening = crate::window::then_update(opening, cx, move |view, cx| {
             view.update(cx, |view, cx| view.set_settings_errors(&errors, cx));
         });
@@ -758,7 +764,7 @@ fn launch_diff(
     bindings: KeyBindings,
 ) -> ExitCode {
     launch(bindings, move |cx| {
-        let opening = crate::conflict_view::open(left, right, settings, cx);
+        let opening = crate::conflict_view::open(left, right, settings, exiting(), cx);
         cx.spawn(async move |cx| {
             let (_, view) = opening.await?;
             cx.update(|cx| match view {
@@ -905,8 +911,6 @@ fn launch(
         gpui_kit::init(cx);
         crate::init_with(&bindings, cx);
         crate::prompt_view::install(cx);
-        // The platform's own quit exits with 0 on macOS, so the process exits here instead.
-        cx.set_global(Finish::new(|code, _| exit(code)));
         let opening = open(cx);
         cx.spawn(async move |cx| {
             if let Err(error) = opening.await {
@@ -923,6 +927,12 @@ fn launch(
 /// The window `opening` gives, once open, as a launch's result.
 fn opened<V: 'static>(opening: Opening<V>, cx: &mut App) -> Task<Result<(), OpenError>> {
     cx.spawn(async move |_| opening.await.map(drop))
+}
+
+/// The end of the run's window exits the process: the platform's own quit exits with 0 on
+/// macOS.
+fn exiting() -> Finish {
+    Finish::new(|code, _| exit(code))
 }
 
 fn exit(code: ExitCode) -> ! {

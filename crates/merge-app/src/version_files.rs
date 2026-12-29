@@ -461,7 +461,12 @@ fn loaded_conflict<T: FilesHost>(
     let marker_length = doc.marker_length();
     let editing = Editing { owner, path, marker_length, dir, before: None, diff: None };
     host.files_mut().loading = true;
-    let opening = crate::window::open(doc, settings, cx);
+    let opening = crate::window::open(
+        doc,
+        settings,
+        tool_window::finish_to(cx.weak_entity(), finished::<T>),
+        cx,
+    );
     let opening = cx
         .spawn(async move |_, _| opening.await.map(|(window, view)| (window, Opened::Merge(view))));
     tool_window::receive(
@@ -523,7 +528,8 @@ fn loaded_merged<T: FilesHost>(
     let (diff, settings) = (diff.clone(), settings.clone());
     host.files_mut().loading = true;
     // Only the window writes its own file.
-    let opening = dir_window::open_loaded(loaded, diff, settings, false, cx);
+    let finish = tool_window::finish_to(cx.weak_entity(), finished::<T>);
+    let opening = dir_window::open_loaded(loaded, diff, settings, false, finish, cx);
     tool_window::receive(
         opening,
         move |host, opened, cx| opened_to_edit(host, opened, editing, cx),
@@ -562,7 +568,8 @@ fn loaded_file<T: FilesHost>(
     let Opens { diff, settings, watch, .. } = host.opens();
     let (diff, settings) = (diff.clone(), settings.clone());
     host.files_mut().loading = true;
-    let opening = dir_window::open_loaded(loaded, diff, settings, watch, cx);
+    let finish = tool_window::finish_to(cx.weak_entity(), finished::<T>);
+    let opening = dir_window::open_loaded(loaded, diff, settings, watch, finish, cx);
     tool_window::receive(opening, opened_file::<T>, cx);
     cx.notify();
 }
@@ -590,7 +597,7 @@ fn opened_file<T: FilesHost>(
 /// The window open on a file finished with `code`: close it. The host gets the text of a
 /// file that the user edited. Each other window shows commits, which it cannot change, so
 /// nothing lists again.
-pub(crate) fn finished<T: FilesHost>(host: &mut T, code: ExitCode, cx: &mut Context<T>) {
+fn finished<T: FilesHost>(host: &mut T, code: ExitCode, cx: &mut Context<T>) {
     if let Some(window) = host.files_mut().open.take() {
         tool_window::remove(window, cx);
     }
