@@ -98,5 +98,5 @@ Load the repository at its head operation again after each `End`, for all outcom
 `crates/triad-embed/examples/host.rs` is a host with two buttons:
 
 ```
-cargo run -p triad-embed --example host -- REPOSITORY
+cargo run --example host -- REPOSITORY
 ```
