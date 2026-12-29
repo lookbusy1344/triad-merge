@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, Focusable as _, Pixels, TestAppContext, px};
 use merge_app::toolbar::{SAVE_AND_EXIT_ID, SAVE_ID};
 use merge_app::tree_window::{
@@ -389,6 +390,19 @@ fn save_and_exit_writes_every_file_as_chosen(cx: &mut TestAppContext) {
     assert_eq!(opened.written("c.bin").as_deref(), Some(&b"1\0"[..]));
     assert_eq!(opened.written("gone.txt").as_deref(), Some(&b"g\n"[..]));
     assert_eq!(opened.finished.codes(), [ExitCode::Resolved]);
+}
+
+/// The application that holds a window can remove it, and the view goes with it.
+#[gpui_kit::test]
+fn a_save_continues_after_the_removal_of_the_window(cx: &mut TestAppContext) {
+    let opened = opened(cx);
+    click(cx, opened.window, keep_id(B));
+    act(cx, opened.window, |window, cx| window.press("secondary-s", cx));
+    let Opened { dir, window, view, .. } = opened;
+    drop(view);
+    act(cx, window, |window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(!dir.path().join("output").join("b.txt").exists());
 }
 
 #[gpui_kit::test]

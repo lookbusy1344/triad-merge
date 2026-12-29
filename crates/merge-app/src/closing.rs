@@ -3,7 +3,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::future::poll_fn;
+use std::pin::pin;
 use std::rc::{Rc, Weak};
+use std::task::Poll;
 
 use async_channel::{Receiver, Sender};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task, Window, WindowId};
@@ -85,6 +88,12 @@ pub(crate) struct Life {
     problem: Option<Rc<ProblemFn>>,
     window: Cell<Option<AnyWindowHandle>>,
     pending: Pending,
+    /// The writes of this window.
+    writes: Writes,
+    /// The writes of the windows below this one, which can go before their writes end.
+    writes_below: Writes,
+    /// Each closes when the window goes.
+    gone: RefCell<Vec<Sender<()>>>,
     children: RefCell<Vec<Weak<Life>>>,
     /// The window gave an end code.
     ended: Cell<bool>,
@@ -93,6 +102,22 @@ pub(crate) struct Life {
     /// The problems that an open alert shows to the user.
     shown: RefCell<Vec<String>>,
     early: Cell<Early>,
+}
+
+/// Writes that run or wait to run. Each channel closes at the end of its write.
+#[derive(Default)]
+struct Writes(RefCell<Vec<Receiver<()>>>);
+
+impl Writes {
+    fn add(&self, ended: Receiver<()>) {
+        let mut writes = self.0.borrow_mut();
+        writes.retain(|write| !write.is_closed());
+        writes.push(ended);
+    }
+
+    fn running(&self) -> Option<Receiver<()>> {
+        self.0.borrow().iter().find(|write| !write.is_closed()).cloned()
+    }
 }
 
 /// The windows on their way and the writes of a request, which all its [`Life`]s share. The end
@@ -122,7 +147,11 @@ fn is_done(pending: &Receiver<String>) -> bool {
 }
 
 /// A job that can write to files or to the repository. The end of the request waits for it.
-pub(crate) struct Writing(Sender<String>);
+pub(crate) struct Writing {
+    problems: Sender<String>,
+    /// Closes the channel in each [`Writes`] at its drop.
+    _running: Sender<()>,
+}
 
 impl Writing {
     /// Run `job`. `problems` gives why it failed, for the opener if the window closes before it
@@ -134,7 +163,12 @@ impl Writing {
     ) -> Written<T> {
         let result = job();
         let problems = problems(&result);
-        Written { result: Some(result), problems, writing: self.0 }
+        Written { result: Some(result), problems, writing: self }
+    }
+
+    /// End without a write, for the reason `problem`.
+    pub(crate) fn refuse(self, problem: String) {
+        drop(self.run(|| (), |()| vec![problem]));
     }
 }
 
@@ -142,7 +176,7 @@ impl Writing {
 pub(crate) struct Written<T> {
     result: Option<T>,
     problems: Vec<String>,
-    writing: Sender<String>,
+    writing: Writing,
 }
 
 impl<T> Written<T> {
@@ -156,10 +190,32 @@ impl<T> Written<T> {
 impl<T> Drop for Written<T> {
     fn drop(&mut self) {
         for problem in self.problems.drain(..) {
-            if let Err(error) = self.writing.try_send(problem) {
+            if let Err(error) = self.writing.problems.try_send(problem) {
                 tracing::error!("{}", error.into_inner());
             }
         }
+    }
+}
+
+/// The task of a view that writes. The view can go before the task ends, so a drop of this
+/// value does not stop the task.
+pub(crate) struct WriteTask(Receiver<()>);
+
+impl WriteTask {
+    pub(crate) fn new(task: Task<()>, cx: &App) -> Self {
+        let (running, done) = async_channel::bounded(1);
+        cx.spawn(async move |_| {
+            task.await;
+            drop(running);
+        })
+        .detach();
+        Self(done)
+    }
+
+    /// Wait until the task ends.
+    pub(crate) async fn done(self) {
+        // No message comes: the end of the task closes the channel.
+        let _ = self.0.recv().await;
     }
 }
 
@@ -212,6 +268,27 @@ impl Life {
         self.over.get() || self.parent.as_ref().is_some_and(|parent| parent.is_over())
     }
 
+    /// No window can open from this one, and no other end can follow.
+    fn set_over(&self) {
+        self.over.set(true);
+        self.gone.take();
+    }
+
+    fn begin_write(&self) -> Writing {
+        let (running, ended) = async_channel::bounded(1);
+        let above = std::iter::successors(self.parent.as_ref(), |life| life.parent.as_ref());
+        above.for_each(|life| life.writes_below.add(ended.clone()));
+        self.writes.add(ended);
+        Writing { problems: self.pending.add(), _running: running }
+    }
+
+    /// A write that the end of this window waits for, because the window that opened it then
+    /// reads the files again. An open window ends its own writes before it gives an end.
+    fn running_write(&self) -> Option<Receiver<()>> {
+        let own = self.over.get().then(|| self.writes.running()).flatten();
+        own.or_else(|| self.writes_below.running())
+    }
+
     /// Close the windows that opened from this one, the last ones first. They give no end,
     /// because the window that takes it goes too. A window on its way closes as soon as it
     /// opens.
@@ -222,7 +299,7 @@ impl Life {
     }
 
     fn close(&self, cx: &mut App) {
-        self.over.set(true);
+        self.set_over();
         self.close_children(cx);
         self.tell_shown();
         if let Some(window) = self.window.take() {
@@ -233,9 +310,32 @@ impl Life {
 
 impl Finish {
     /// The end of a window that this one's window opens: `ended` takes its code, and its
-    /// problems go where this one's go.
+    /// problems go where this one's go. `ended` runs after the writes of the windows that are
+    /// gone, and not at all if this one's window goes before them.
     pub(crate) fn for_child(&self, ended: impl Fn(ExitCode, &mut App) + 'static) -> Self {
-        Self { end: Rc::new(ended), life: Life::child(&self.life) }
+        let life = Life::child(&self.life);
+        let (own, parent, ended) = (Rc::clone(&life), Rc::clone(&self.life), Rc::new(ended));
+        let end = move |code, cx: &mut App| {
+            let Some(first) = own.running_write() else {
+                return ended(code, cx);
+            };
+            let (own, parent, ended) = (Rc::clone(&own), Rc::clone(&parent), Rc::clone(&ended));
+            cx.spawn(async move |cx| {
+                let mut next = Some(first);
+                while let Some(write) = next {
+                    // No message comes: the end of the write closes the channel.
+                    let _ = write.recv().await;
+                    next = own.running_write();
+                }
+                cx.update(|cx| {
+                    if !parent.is_over() {
+                        ended(code, cx);
+                    }
+                });
+            })
+            .detach();
+        };
+        Self { end: Rc::new(end), life }
     }
 
     /// [`Self::for_child`] for a parent that keeps the window. An end waits until
@@ -285,7 +385,22 @@ impl Finish {
 
     /// A job of this window starts or waits to start, and can write.
     pub(crate) fn begin_write(&self) -> Writing {
-        Writing(self.life.pending.add())
+        self.life.begin_write()
+    }
+
+    /// Wait for `answer`, which the user gives in the window. None when the window goes first.
+    /// An answer from before the removal counts.
+    pub(crate) async fn answered<T>(&self, answer: impl Future<Output = T>) -> Option<T> {
+        let (gone, removal) = async_channel::bounded::<()>(1);
+        if !self.is_over() {
+            self.life.gone.borrow_mut().push(gone);
+        }
+        let (mut answer, mut removal) = (pin!(answer), pin!(removal.recv()));
+        poll_fn(|cx| match answer.as_mut().poll(cx) {
+            Poll::Ready(answer) => Poll::Ready(Some(answer)),
+            Poll::Pending => removal.as_mut().poll(cx).map(|_| None),
+        })
+        .await
     }
 
     /// Run `job`, which writes, off the UI thread. `problems` is as for [`Writing::run`].
@@ -371,7 +486,7 @@ impl Finish {
         if life.window.take().is_none() {
             return;
         }
-        life.over.set(true);
+        life.set_over();
         life.close_children(cx);
         life.tell_shown();
         if !life.ended.get() {

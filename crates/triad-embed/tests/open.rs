@@ -262,6 +262,76 @@ fn a_list_stays_usable_after_the_host_removes_its_file(cx: &mut TestAppContext) 
     assert_eq!(cx.windows(), []);
 }
 
+/// Directories whose file differs in the first character of the right side, with that file open.
+/// `x` typed at its start makes the sides the same.
+fn one_character_apart(
+    cx: &mut TestAppContext,
+) -> (TempDir, AnyWindowHandle, AnyWindowHandle, Ends) {
+    let dir = directories();
+    std::fs::write(dir.path().join("left").join("a"), "xa").expect("the left side is written");
+    std::fs::write(dir.path().join("right").join("a"), "a").expect("the right side is written");
+    let (opened, ends) = open(cx, diff(dir.path()));
+    let list = window(opened);
+    press(cx, list, "down");
+    let file = enter(cx, list);
+    file.update(cx, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(merge_app::diff_window::pane_id(Side::Right), cx);
+        window.press("home", cx);
+        window.input("x", cx);
+    })
+    .expect("the window is open");
+    cx.run_until_parked();
+    (dir, list, file, ends)
+}
+
+/// Press Save in `file`, and remove its window after `steps` steps. Tells if the save still ran.
+fn save_and_remove(cx: &mut TestAppContext, file: AnyWindowHandle, steps: usize) -> bool {
+    file.update(cx, |_, window, cx| {
+        window.render_frame(cx);
+        press_save(window, cx);
+    })
+    .expect("the window is open");
+    let saving = (0..steps).all(|_| cx.executor().tick());
+    remove(cx, file);
+    saving
+}
+
+#[gpui_kit::test(iterations = 10)]
+fn a_list_shows_the_save_of_a_file_that_the_host_removes(cx: &mut TestAppContext) {
+    host(cx);
+    for steps in 0.. {
+        let (dir, list, file, ends) = one_character_apart(cx);
+        let saving = save_and_remove(cx, file, steps);
+        cx.run_until_parked();
+        assert_eq!(read(&dir.path().join("right").join("a")), "xa", "after {steps} steps");
+        let view = list.downcast::<gpui_kit::base::Root>().expect("a window of triad");
+        let listed = view
+            .update(cx, |root, _, cx| {
+                let list = root.view().clone().downcast::<merge_app::dir_window::DirWindow>();
+                list.expect("the list").read(cx).files().len()
+            })
+            .expect("the list is open");
+        assert_eq!(listed, 0, "after {steps} steps");
+        assert!(close(cx, list));
+        assert_eq!(ends.outcomes(), [Outcome::Done]);
+        if !saving {
+            break;
+        }
+    }
+}
+
+#[gpui_kit::test(iterations = 10)]
+fn a_list_closes_while_a_removed_file_saves(cx: &mut TestAppContext) {
+    host(cx);
+    let (dir, list, file, ends) = one_character_apart(cx);
+    save_and_remove(cx, file, 0);
+    assert!(close(cx, list));
+    assert_eq!(cx.windows(), []);
+    assert_eq!(ends.outcomes(), [Outcome::Done]);
+    assert_eq!(read(&dir.path().join("right").join("a")), "xa");
+}
+
 #[gpui_kit::test]
 fn a_list_stays_usable_after_a_removal_at_any_step_of_the_open_of_a_file(cx: &mut TestAppContext) {
     host(cx);
@@ -334,11 +404,23 @@ fn a_file_of_a_list_removed_during_the_alert_of_a_failed_save_tells_why_it_faile
     assert_eq!(ends.problems(), [reason]);
 }
 
-/// Open `request`, edit it with `edit`, start a write with `save`, and remove the window after `steps` steps
-/// of the executor, while the view lives on. Gives the end, what `read` gives in the callback
-/// and after all work, and whether the save still ran at the removal.
+/// What becomes of the view of a window that the host removes.
+#[derive(Clone, Copy, Debug)]
+enum View {
+    /// A task or the host holds it.
+    Held,
+    /// It goes with its window.
+    Released,
+}
+
+const VIEWS: [View; 2] = [View::Held, View::Released];
+
+/// Open `request`, edit it with `edit`, start a write with `save`, and remove the window after
+/// `steps` steps of the executor. `held` tells if the view lives on. Gives the end, what `read`
+/// gives in the callback and after all work, and whether the save still ran at the removal.
 fn remove_during_save<T: 'static>(
     cx: &mut TestAppContext,
+    held: View,
     request: Request,
     edit: impl FnOnce(&mut TestAppContext, AnyWindowHandle),
     save: impl FnOnce(&mut Window, &mut App),
@@ -352,13 +434,20 @@ fn remove_during_save<T: 'static>(
     let window = window(cx.foreground_executor().block_test(opening));
     cx.run_until_parked();
     edit(cx, window);
-    let _held = window
+    let view = window
         .update(cx, |view, window, cx| {
             window.render_frame(cx);
             save(window, cx);
             view
         })
         .expect("the window is open");
+    let _held = match held {
+        View::Held => Some(view),
+        View::Released => {
+            drop(view);
+            None
+        }
+    };
     let working = (0..steps).all(|_| cx.executor().tick());
     // A window can close itself after its write.
     let removed = window.update(cx, |_, window, _| window.remove_window()).is_ok();
@@ -387,17 +476,21 @@ fn type_right(cx: &mut TestAppContext, window: AnyWindowHandle) {
 #[gpui_kit::test(iterations = 10)]
 fn a_diff_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
     host(cx);
-    for steps in 0.. {
-        let dir = files();
-        let [left, right] = ["left", "right"].map(|name| dir.path().join(name));
-        let request = Request::diff(left, &right);
-        let (end, [in_callback, last], saving) =
-            remove_during_save(cx, request, type_right, press_save, steps, move || read(&right));
-        assert_eq!(end.outcome, Outcome::Cancelled);
-        assert_eq!(last, "a\nb\nC\nx", "the save that the user asked for lands");
-        assert_eq!(in_callback, last, "after {steps} steps");
-        if !saving {
-            break;
+    for view in VIEWS {
+        for steps in 0.. {
+            let dir = files();
+            let [left, right] = ["left", "right"].map(|name| dir.path().join(name));
+            let request = Request::diff(left, &right);
+            let (end, [in_callback, last], saving) =
+                remove_during_save(cx, view, request, type_right, press_save, steps, move || {
+                    read(&right)
+                });
+            assert_eq!(end.outcome, Outcome::Cancelled);
+            assert_eq!(last, "a\nb\nC\nx", "the save that the user asked for lands");
+            assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+            if !saving {
+                break;
+            }
         }
     }
 }
@@ -405,17 +498,26 @@ fn a_diff_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
 #[gpui_kit::test(iterations = 10)]
 fn a_merge_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
     host(cx);
-    for steps in 0.. {
-        let dir = files();
-        let output = dir.path().join("output");
-        let written = move || std::fs::read_to_string(&output).ok();
-        let (end, [in_callback, last], saving) =
-            remove_during_save(cx, merge(dir.path()), |_, _| {}, press_save, steps, written);
-        assert_eq!(end.outcome, Outcome::Cancelled);
-        assert_eq!(in_callback, last, "after {steps} steps");
-        if !saving {
-            assert_eq!(last.as_deref(), Some("A\nb\nC\n"));
-            break;
+    for view in VIEWS {
+        for steps in 0.. {
+            let dir = files();
+            let output = dir.path().join("output");
+            let written = move || std::fs::read_to_string(&output).ok();
+            let (end, [in_callback, last], saving) = remove_during_save(
+                cx,
+                view,
+                merge(dir.path()),
+                |_, _| {},
+                press_save,
+                steps,
+                written,
+            );
+            assert_eq!(end.outcome, Outcome::Cancelled);
+            assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+            assert_eq!(last.as_deref(), Some("A\nb\nC\n"), "{view:?}, after {steps} steps");
+            if !saving {
+                break;
+            }
         }
     }
 }
@@ -423,25 +525,28 @@ fn a_merge_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
 #[gpui_kit::test(iterations = 10)]
 fn a_save_that_fails_after_the_removal_of_its_window_tells_why(cx: &mut TestAppContext) {
     host(cx);
-    for steps in 0.. {
-        let dir = files();
-        let folder = dir.path().join("sub");
-        std::fs::create_dir(&folder).expect("the directory is made");
-        let right = folder.join("right");
-        std::fs::write(&right, "a\n").expect("the input is written");
-        let request = Request::diff(dir.path().join("left"), &right);
-        let edit = |cx: &mut TestAppContext, window| {
-            type_right(cx, window);
-            std::fs::remove_dir_all(&folder).expect("the directory goes");
-        };
-        let (end, _, saving) = remove_during_save(cx, request, edit, press_save, steps, || ());
-        assert_eq!(end.outcome, Outcome::Cancelled);
-        let [problem] = &end.problems[..] else {
-            panic!("one problem after {steps} steps: {:?}", end.problems);
-        };
-        assert!(problem.starts_with(&format!("cannot write {}", right.display())), "{problem}");
-        if !saving {
-            break;
+    for view in VIEWS {
+        for steps in 0.. {
+            let dir = files();
+            let folder = dir.path().join("sub");
+            std::fs::create_dir(&folder).expect("the directory is made");
+            let right = folder.join("right");
+            std::fs::write(&right, "a\n").expect("the input is written");
+            let request = Request::diff(dir.path().join("left"), &right);
+            let edit = |cx: &mut TestAppContext, window| {
+                type_right(cx, window);
+                std::fs::remove_dir_all(&folder).expect("the directory goes");
+            };
+            let (end, _, saving) =
+                remove_during_save(cx, view, request, edit, press_save, steps, || ());
+            assert_eq!(end.outcome, Outcome::Cancelled);
+            let [problem] = &end.problems[..] else {
+                panic!("one problem, {view:?}, after {steps} steps: {:?}", end.problems);
+            };
+            assert!(problem.starts_with(&format!("cannot write {}", right.display())), "{problem}");
+            if !saving {
+                break;
+            }
         }
     }
 }
@@ -621,7 +726,7 @@ fn a_request_outside_a_repository_is_an_error(cx: &mut TestAppContext) {
 
 /// Tests that build jj repositories, which the `quick` profile leaves out.
 mod jj_repo {
-    use vcs_jj::testing::Fixture;
+    use vcs_jj::testing::{Committed, Fixture, Held};
 
     use super::*;
 
@@ -730,26 +835,28 @@ mod jj_repo {
         cx: &mut TestAppContext,
     ) {
         host(cx);
-        for steps in 0.. {
-            let fixture = Rc::new(edited());
-            let request = Request::changes(fixture.root().as_std_path(), None).read_only();
-            let (disk, read) = (Rc::clone(&fixture), Rc::clone(&fixture));
-            let edit = move |_: &mut TestAppContext, _| {
-                disk.write("a.txt", b"c\n");
-            };
-            let refresh = |window: &mut Window, cx: &mut App| {
-                window.click(merge_app::dir_window::REFRESH_ID, cx);
-            };
-            let before = fixture.operation_count();
-            let (end, [in_callback, last], working) =
-                remove_during_save(cx, request, edit, refresh, steps, move || {
-                    read.operation_count()
-                });
-            assert_eq!(end.outcome, Outcome::Cancelled);
-            assert_eq!(in_callback, last, "after {steps} steps");
-            if !working {
-                assert_eq!(last, before + 2, "one operation for the open, one for the refresh");
-                break;
+        for view in VIEWS {
+            for steps in 0.. {
+                let fixture = Rc::new(edited());
+                let request = Request::changes(fixture.root().as_std_path(), None).read_only();
+                let (disk, read) = (Rc::clone(&fixture), Rc::clone(&fixture));
+                let edit = move |_: &mut TestAppContext, _| {
+                    disk.write("a.txt", b"c\n");
+                };
+                let refresh = |window: &mut Window, cx: &mut App| {
+                    window.click(merge_app::dir_window::REFRESH_ID, cx);
+                };
+                let before = fixture.operation_count();
+                let (end, [in_callback, last], working) =
+                    remove_during_save(cx, view, request, edit, refresh, steps, move || {
+                        read.operation_count()
+                    });
+                assert_eq!(end.outcome, Outcome::Cancelled);
+                assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+                if !working {
+                    assert_eq!(last, before + 2, "one operation for the open, one for the refresh");
+                    break;
+                }
             }
         }
     }
@@ -757,34 +864,43 @@ mod jj_repo {
     #[gpui_kit::test(iterations = 3)]
     fn a_refresh_that_waits_in_a_removed_list_does_not_run_after_the_end(cx: &mut TestAppContext) {
         host(cx);
-        for steps in 0.. {
-            let fixture = Rc::new(edited());
-            let request = Request::changes(fixture.root().as_std_path(), None);
-            let read = Rc::clone(&fixture);
-            let file = Rc::new(Cell::new(None));
-            let opened = Rc::clone(&file);
-            let open_file = move |cx: &mut TestAppContext, list: AnyWindowHandle| {
-                press(cx, list, "down");
-                opened.set(Some(enter(cx, list)));
-            };
-            // The close of the file asks for a second list, which waits for the first.
-            let refresh_twice = move |window: &mut Window, cx: &mut App| {
-                window.click(merge_app::dir_window::REFRESH_ID, cx);
-                let file = file.get().expect("the file is open");
-                assert!(triad_embed::close(file, cx));
-            };
-            // The callback changes a file, which a later list would record in an operation.
-            let change_and_count = move || {
-                let count = read.operation_count();
-                read.write("a.txt", b"from the host\n");
-                count
-            };
-            let (end, [in_callback, last], working) =
-                remove_during_save(cx, request, open_file, refresh_twice, steps, change_and_count);
-            assert_eq!(end.outcome, Outcome::Cancelled);
-            assert_eq!(in_callback, last, "after {steps} steps");
-            if !working {
-                break;
+        for view in VIEWS {
+            for steps in 0.. {
+                let fixture = Rc::new(edited());
+                let request = Request::changes(fixture.root().as_std_path(), None);
+                let read = Rc::clone(&fixture);
+                let file = Rc::new(Cell::new(None));
+                let opened = Rc::clone(&file);
+                let open_file = move |cx: &mut TestAppContext, list: AnyWindowHandle| {
+                    press(cx, list, "down");
+                    opened.set(Some(enter(cx, list)));
+                };
+                // The close of the file asks for a second list, which waits for the first.
+                let refresh_twice = move |window: &mut Window, cx: &mut App| {
+                    window.click(merge_app::dir_window::REFRESH_ID, cx);
+                    let file = file.get().expect("the file is open");
+                    assert!(triad_embed::close(file, cx));
+                };
+                // The callback changes a file, which a later list would record in an operation.
+                let change_and_count = move || {
+                    let count = read.operation_count();
+                    read.write("a.txt", b"from the host\n");
+                    count
+                };
+                let (end, [in_callback, last], working) = remove_during_save(
+                    cx,
+                    view,
+                    request,
+                    open_file,
+                    refresh_twice,
+                    steps,
+                    change_and_count,
+                );
+                assert_eq!(end.outcome, Outcome::Cancelled);
+                assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+                if !working {
+                    break;
+                }
             }
         }
     }
@@ -792,34 +908,170 @@ mod jj_repo {
     #[gpui_kit::test(iterations = 5)]
     fn a_split_removed_during_its_write_ends_after_the_operation(cx: &mut TestAppContext) {
         host(cx);
-        for steps in 0.. {
-            let fixture = Rc::new(edited());
-            let request = Request::split(fixture.root().as_std_path(), None);
-            let read = Rc::clone(&fixture);
-            let edit = |cx: &mut TestAppContext, window: AnyWindowHandle| {
-                press(cx, window, "1");
-                window
-                    .update(cx, |_, window, cx| {
-                        window.render_frame(cx);
-                        window.click(merge_app::split_window::description_id(1), cx);
-                        window.input("Change a", cx);
-                    })
-                    .expect("the window is open");
-                cx.run_until_parked();
-            };
-            let split = |window: &mut Window, cx: &mut App| {
-                window.click(merge_app::split_window::SPLIT_ID, cx);
-            };
-            let commits = move || read.visible_commits().len();
-            let before = commits();
-            let (end, [in_callback, last], working) =
-                remove_during_save(cx, request, edit, split, steps, commits);
-            assert_eq!(in_callback, last, "after {steps} steps");
-            assert_eq!(last, before + 1, "the split that the user asked for lands");
-            if !working {
-                break;
+        for view in VIEWS {
+            for steps in 0.. {
+                let fixture = Rc::new(edited());
+                let request = Request::split(fixture.root().as_std_path(), None);
+                let read = Rc::clone(&fixture);
+                let edit = |cx: &mut TestAppContext, window: AnyWindowHandle| {
+                    press(cx, window, "1");
+                    window
+                        .update(cx, |_, window, cx| {
+                            window.render_frame(cx);
+                            window.click(merge_app::split_window::description_id(1), cx);
+                            window.input("Change a", cx);
+                        })
+                        .expect("the window is open");
+                    cx.run_until_parked();
+                };
+                let split = |window: &mut Window, cx: &mut App| {
+                    window.click(merge_app::split_window::SPLIT_ID, cx);
+                };
+                let commits = move || read.visible_commits().len();
+                let before = commits();
+                let (end, [in_callback, last], working) =
+                    remove_during_save(cx, view, request, edit, split, steps, commits);
+                assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+                assert_eq!(last, before + 1, "the split that the user asked for lands");
+                if !working {
+                    break;
+                }
+                assert_eq!(end.outcome, Outcome::Cancelled);
             }
+        }
+    }
+
+    const CONFLICTED: &str = "a.txt";
+
+    /// A commit of `fixture` that merges `left` and `right`, which conflict in `a.txt`.
+    fn conflicted_commit(fixture: &Fixture) -> Committed {
+        let base = fixture.commit_on(&[], "base", &[(CONFLICTED, b"a\n")]);
+        let left = fixture.commit_on(&[&base], "left", &[(CONFLICTED, b"left\n")]);
+        let right = fixture.commit_on(&[&base], "right", &[(CONFLICTED, b"right\n")]);
+        fixture.commit_merged(&[&left, &right], "merge", &[])
+    }
+
+    /// The request to resolve the conflict in `merge`, a commit of `fixture`.
+    fn resolve_in(fixture: &Fixture, merge: &Committed) -> Request {
+        Request::resolve_file(fixture.root().as_std_path(), CONFLICTED, Some(merge.commit.clone()))
+    }
+
+    /// Take the left side of the one conflict.
+    fn pick_left(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        press(cx, window, "secondary-alt-down");
+        press(cx, window, "secondary-1");
+    }
+
+    #[gpui_kit::test(iterations = 3)]
+    fn a_save_into_a_commit_continues_after_the_removal_of_its_window(cx: &mut TestAppContext) {
+        host(cx);
+        for view in VIEWS {
+            for steps in 0.. {
+                let fixture = Rc::new(Fixture::new());
+                let merge = conflicted_commit(&fixture);
+                // The child keeps its conflict, so the save does not ask (spec §7.5.1).
+                let other = fixture.commit_on(&[], "other", &[(CONFLICTED, b"other\n")]);
+                let child = fixture.commit_merged(&[&merge, &other], "child", &[]);
+                fixture.check_out(&[&child]);
+                fixture.check_out_to_disk();
+                let request = resolve_in(&fixture, &merge);
+                let read = Rc::clone(&fixture);
+                let held = move || read.held_in(&read.latest(&merge), CONFLICTED);
+                let (end, [in_callback, last], saving) =
+                    remove_during_save(cx, view, request, pick_left, press_save, steps, held);
+                assert_eq!(end.outcome, Outcome::Cancelled);
+                assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+                assert_eq!(last, Held::File(b"left\n".to_vec()), "{view:?}, after {steps} steps");
+                if !saving {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// The question before the write (spec §7.5.1) has no window to show in.
+    #[gpui_kit::test]
+    fn a_save_that_must_ask_after_the_removal_of_its_window_tells_why_it_wrote_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        host(cx);
+        for view in VIEWS {
+            let fixture = Rc::new(Fixture::new());
+            let merge = conflicted_commit(&fixture);
+            let child = fixture.commit_merged(&[&merge], "child", &[("b.txt", b"b\n")]);
+            fixture.check_out(&[&child]);
+            fixture.check_out_to_disk();
+            let request = resolve_in(&fixture, &merge);
+            let read = Rc::clone(&fixture);
+            let held = move || read.held_in(&read.latest(&merge), CONFLICTED);
+            let (end, [_, last], _) =
+                remove_during_save(cx, view, request, pick_left, press_save, 0, held);
             assert_eq!(end.outcome, Outcome::Cancelled);
+            assert_eq!(last, Held::Conflict);
+            assert_eq!(end.problems, ["Saving changes the conflicts of 2 descendants."]);
+        }
+    }
+
+    const CHANGED: &str = "Saving changes the conflicts of 2 descendants.";
+
+    /// The save into `merge` asks about its descendants. `answer` is the button that the user
+    /// presses in the same step in which the host removes the window.
+    fn remove_at_the_question(
+        cx: &mut TestAppContext,
+        held: View,
+        answer: Option<&str>,
+    ) -> (End, Held) {
+        let fixture = Fixture::new();
+        let merge = conflicted_commit(&fixture);
+        let child = fixture.commit_merged(&[&merge], "child", &[("b.txt", b"b\n")]);
+        fixture.check_out(&[&child]);
+        fixture.check_out_to_disk();
+        let (opened, ends) = open(cx, resolve_in(&fixture, &merge));
+        let window = window(opened);
+        pick_left(cx, window);
+        press(cx, window, "secondary-s");
+        assert_eq!(cx.pending_prompt().expect("the question").0, CHANGED);
+        let view = window.update(cx, |view, _, _| view).expect("the window is open");
+        let _held = match held {
+            View::Held => Some(view),
+            View::Released => {
+                drop(view);
+                None
+            }
+        };
+        if let Some(answer) = answer {
+            cx.simulate_prompt_answer(answer);
+        }
+        remove(cx, window);
+        cx.run_until_parked();
+        assert_eq!(ends.outcomes(), [Outcome::Cancelled]);
+        let end = ends.0.borrow_mut().pop().expect("the request ends").0;
+        (end, fixture.held_in(&fixture.latest(&merge), CONFLICTED))
+    }
+
+    #[gpui_kit::test(iterations = 5)]
+    fn a_save_that_the_user_agreed_to_continues_after_the_removal_of_its_window(
+        cx: &mut TestAppContext,
+    ) {
+        host(cx);
+        for view in VIEWS {
+            let (end, held) = remove_at_the_question(cx, view, Some("Save"));
+            assert_eq!(held, Held::File(b"left\n".to_vec()), "{view:?}");
+            assert_eq!(end.problems, [""; 0], "{view:?}");
+        }
+    }
+
+    #[gpui_kit::test(iterations = 5)]
+    fn a_question_that_goes_with_its_window_tells_why_nothing_is_written(cx: &mut TestAppContext) {
+        host(cx);
+        for view in VIEWS {
+            let (end, held) = remove_at_the_question(cx, view, Some("Keep Editing"));
+            assert_eq!((held, &end.problems[..]), (Held::Conflict, &[][..]), "{view:?}");
+        }
+        for view in VIEWS {
+            // The test platform keeps this prompt, so no answer can follow it.
+            let (end, held) = remove_at_the_question(cx, view, None);
+            assert_eq!((held, &end.problems[..]), (Held::Conflict, &[CHANGED.to_owned()][..]));
         }
     }
 }

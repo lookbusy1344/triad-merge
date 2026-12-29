@@ -213,10 +213,10 @@ impl DiffWindow {
         if current { &self.resolving.help } else { &ConflictHelp::None }
     }
 
-    /// Bring the merge window Resolve opened forward; true while there is one, or one is on
-    /// its way.
+    /// Bring the merge window Resolve opened forward before this window ends; true while there
+    /// is one, or one is on its way. The end of the run waits for a write of a removed one.
     pub(super) fn raise_merge(&self, cx: &mut App) -> bool {
-        self.resolving.merging.raise(cx)
+        !self.resolving.merging.removed(cx) && self.resolving.merging.raise(cx)
     }
 
     /// Stand in for `merge`, which Show as merge brings back in this window.
@@ -257,7 +257,7 @@ impl DiffWindow {
         let ConflictHelp::Resolve(resolver) = self.resolving.help.clone() else {
             return;
         };
-        if self.raise_merge(cx) {
+        if self.resolving.merging.raise(cx) {
             return;
         }
         self.resolving.merging = Child::Opening;

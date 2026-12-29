@@ -28,6 +28,11 @@ impl Child {
         }
     }
 
+    /// Whether the host removed the window of the child, which can still write.
+    pub(crate) fn removed(&self, cx: &App) -> bool {
+        matches!(self, Self::Open(window) if !cx.windows().contains(window))
+    }
+
     /// The child ended, or the parent ends first: close the child. False when none was open.
     pub(crate) fn ended(&mut self, cx: &mut App) -> bool {
         let Self::Open(window) = std::mem::take(self) else {

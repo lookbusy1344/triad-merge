@@ -228,6 +228,27 @@ fn a_copy_is_written_off_the_ui_thread(cx: &mut TestAppContext) {
     assert_eq!(s.note(cx).as_deref(), Some("Copy saved with 1 conflict"));
 }
 
+/// The application that holds a window can remove it, and the view goes with it.
+#[gpui_kit::test]
+fn each_copy_is_written_after_the_removal_of_the_window(cx: &mut TestAppContext) {
+    let Session { dir, window, view, finished } = Session::open(cx, conflict(), OutputEnding::Keep);
+    let copies = ["first", "second"].map(|name| dir.path().join(name));
+    act(cx, window, |window, cx| {
+        view.update(cx, |view, cx| {
+            for copy in &copies {
+                view.save_copy(copy, window, cx);
+            }
+        });
+    });
+    drop(view);
+    act(cx, window, |window, _| window.remove_window());
+    cx.run_until_parked();
+    for copy in &copies {
+        assert_eq!(read(copy), MARKERS_LF.as_bytes());
+    }
+    assert_eq!(finished.codes(), [ExitCode::Cancelled]);
+}
+
 #[gpui_kit::test]
 fn save_and_exit_waits_for_a_copy_being_written(cx: &mut TestAppContext) {
     let s = Session::open(cx, clean(), OutputEnding::Keep);

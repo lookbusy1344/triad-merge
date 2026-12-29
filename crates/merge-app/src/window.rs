@@ -83,6 +83,7 @@ use crate::ExitCode;
 use crate::alert;
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
+use crate::closing::WriteTask;
 use crate::conflict_view::StandIn;
 use crate::contrast::{over, readable};
 use crate::diff_window::DiffWindow;
@@ -899,9 +900,9 @@ pub struct MergeWindow {
     save_note: Option<SharedString>,
     /// The latest copy being written. Each copy waits for the one before, and the window
     /// exits only once the last has landed.
-    copying: Option<Task<()>>,
+    copying: Option<WriteTask>,
     /// A save's write and record, running off the UI thread while the session is saving.
-    save_task: Option<Task<()>>,
+    save_task: Option<WriteTask>,
     go_to_line: go_to_line::Field,
     /// The input panes' matches of the result search's query.
     input_find: input_find::Found,

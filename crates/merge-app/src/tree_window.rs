@@ -29,7 +29,7 @@ use merge_session::session::PendingOutput;
 use merge_view::rows::PaneError;
 use vcs::RepoKind;
 
-use crate::closing::problem_of;
+use crate::closing::{WriteTask, problem_of};
 use crate::decorations::Fit;
 use crate::file_list::{FileEvent, FileList};
 use crate::recovery::{JournalTasks, Journaled};
@@ -131,7 +131,7 @@ pub struct TreeWindow {
     /// The file being read for the panes; replacing it drops the one before.
     loading: Option<Task<()>>,
     /// OUTPUT is being written.
-    saving: Option<Task<()>>,
+    saving: Option<WriteTask>,
     ended: bool,
     last_saved: Option<LastSaved>,
     /// The changes of the proposal that the window opened with. A close loses no choice of the
@@ -607,7 +607,7 @@ impl TreeWindow {
         self.journal.cancel();
         let mut recovery = self.recovery.take();
         let writing = self.finish.begin_write();
-        self.saving = Some(cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let (written, recovery) = cx
                 .background_spawn(async move {
                     // First, so a crash during the write loses nothing.
@@ -623,7 +623,8 @@ impl TreeWindow {
                 written.show(|written| this.saved(written, changes, after, window, cx));
                 this.journal_after_save(window, cx);
             }));
-        }));
+        });
+        self.saving = Some(WriteTask::new(task, cx));
     }
 
     fn saved(

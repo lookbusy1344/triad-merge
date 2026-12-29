@@ -159,8 +159,8 @@ pub enum OpenError {
 /// open after the end.
 ///
 /// [`close`] asks a window to close. A host can also remove the window that the task gives
-/// (`Window::remove_window`), which asks nothing. A save that runs continues. The windows that opened from it then close,
-/// and the request ends with [`Outcome::Cancelled`].
+/// (`Window::remove_window`), which asks nothing. A save that the user asked for continues. The
+/// windows that opened from it then close, and the request ends with [`Outcome::Cancelled`].
 ///
 /// # Errors
 ///

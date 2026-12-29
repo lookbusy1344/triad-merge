@@ -63,6 +63,7 @@ use merge_view::spacer::RegionSpacer;
 use vcs::{Annotation, IdKind, LineOrigin, RepoKind, RevSpec, VcsError};
 
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
+use crate::closing::WriteTask;
 use crate::editor_sync::{self, Caret};
 use crate::error_text::describe;
 use crate::file_watch::Watch;
@@ -585,7 +586,7 @@ pub struct DiffWindow {
     recompute: Option<Task<()>>,
     /// The latest save. Each save waits for the one before, so writes to a file land in the
     /// order asked.
-    saving: Option<Task<()>>,
+    saving: Option<WriteTask>,
     /// Whether the recompute task has taken its snapshot and is diffing it.
     computing: bool,
     /// Navigations and patch copies asked for while the regions lag the text, in order. Each
@@ -2148,9 +2149,9 @@ impl DiffWindow {
         }
         let before = self.saving.take();
         let writing = self.finish.begin_write();
-        self.saving = Some(cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             if let Some(before) = before {
-                before.await;
+                before.done().await;
             }
             let saved = cx
                 .background_spawn(async move {
@@ -2163,7 +2164,8 @@ impl DiffWindow {
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
                 saved.show(|saved| this.saved(saved, window, cx));
             }));
-        }));
+        });
+        self.saving = Some(WriteTask::new(task, cx));
     }
 
     /// Take the outcome of a save's snapshot: none when it took none. jj snapshots the file
@@ -2228,7 +2230,7 @@ impl DiffWindow {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            saving.await;
+            saving.done().await;
             ignore_closed_view(this.update(cx, |this, cx| {
                 if !this.session.save_failed() {
                     this.finish_run(cx);
