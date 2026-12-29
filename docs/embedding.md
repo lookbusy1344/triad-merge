@@ -36,6 +36,8 @@ The menus, the theme, the keys and the prompts of the host stay. The windows of 
 
 The windows read the config file of the user. `Options::settings_file` names a different file, or none.
 
+A host can keep its own settings in the same file. `Options::host_keys` names their keys, and the windows then do not report them as unknown. The host reads the file with `merge_config::config::parse`. `settings::number_in` and `settings::themed_colour_in` read a number and a colour as triad does. `triad_embed::open_in_editor` opens the file in the default text editor.
+
 ## Open a window
 
 ```rust

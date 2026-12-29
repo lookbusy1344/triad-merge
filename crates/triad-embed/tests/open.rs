@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, TestAppContext, Window};
+use merge_app::settings_banner::BANNER_ID;
 use merge_core::diff2::Side;
 use tempfile::TempDir;
 use triad_embed::{End, LocalOffset, OpenError, Options, Outcome, Request, gpui_kit};
@@ -14,6 +15,7 @@ use triad_embed::{End, LocalOffset, OpenError, Options, Outcome, Request, gpui_k
 fn options() -> Options {
     Options {
         settings_file: None,
+        host_keys: &[],
         language: None,
         time_offset: LocalOffset::UTC,
         watch_files: false,
@@ -92,6 +94,33 @@ fn an_open_before_init_is_an_error(cx: &mut TestAppContext) {
     let (opened, ends) = open(cx, merge(dir.path()));
     assert!(matches!(opened, Err(OpenError::NotInitialised)), "{opened:?}");
     assert_eq!(ends.outcomes(), []);
+}
+
+/// The host and triad share one file: the font size is of triad, `color-trunk` is of the host, and
+/// nobody knows `color-trnk`.
+#[gpui_kit::test]
+fn a_window_reports_no_key_of_the_host(cx: &mut TestAppContext) {
+    let dir = files();
+    let file = dir.path().join("config");
+    std::fs::write(&file, "font-size = 12\ncolor-trunk = #ffffff\ncolor-trnk = #ffffff\n")
+        .expect("the settings are written");
+    let options =
+        Options { settings_file: Some(file.clone()), host_keys: &["color-trunk"], ..options() };
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        triad_embed::init(options, cx);
+    });
+    let (merged, _) = open(cx, merge(dir.path()));
+    let banner = window(merged)
+        .update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(BANNER_ID).label().map(str::to_owned)
+        })
+        .expect("the window is open")
+        .expect("the banner has a name");
+    let reported = format!("{}:3: unknown setting `color-trnk`", file.display());
+    assert!(banner.ends_with(&reported), "{banner}");
+    assert!(!banner.contains("color-trunk"), "{banner}");
 }
 
 #[gpui_kit::test]

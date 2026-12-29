@@ -809,11 +809,8 @@ macro_rules! colour_key {
                 ": #rrggbb, or light:#rrggbb,dark:#rrggbb."
             )),
             set: |s, v| {
-                s.colours.$field = or_default(v, DEFAULT_COLOURS.$field, |v| {
-                    themed($name, v, COLOUR_FORMS, |part| {
-                        colour(part).ok_or_else(|| invalid($name, v, COLOUR_FORMS))
-                    })
-                })?;
+                s.colours.$field =
+                    or_default(v, DEFAULT_COLOURS.$field, |v| themed_colour_in($name, v))?;
                 Ok(())
             },
             get: |s| render_themed(s.colours.$field),
@@ -1366,7 +1363,16 @@ fn tab_width(value: &str) -> Result<usize, Problem> {
 }
 
 /// A number in `range`.
-fn number_in(key: &'static str, value: &str, range: &RangeInclusive<f32>) -> Result<f32, Problem> {
+/// The number that `value` gives for `key`. A host reads its own keys with it.
+///
+/// # Errors
+///
+/// [`Problem`] for a value that is no number, or one outside `range`.
+pub fn number_in(
+    key: &'static str,
+    value: &str,
+    range: &RangeInclusive<f32>,
+) -> Result<f32, Problem> {
     let number: f32 = value.parse().map_err(|_| invalid(key, value, "a number"))?;
     range.contains(&number).then_some(number).ok_or(Problem::OutOfRange {
         key,
@@ -1387,6 +1393,17 @@ fn colour(value: &str) -> Option<Colour> {
     let digits = value.strip_prefix(COLOUR_PREFIX)?;
     let hex = digits.len() == COLOUR_DIGITS && digits.bytes().all(|b| b.is_ascii_hexdigit());
     hex.then(|| u32::from_str_radix(digits, HEX_RADIX).ok()).flatten().map(Colour::rgb)
+}
+
+/// The colour that `value` gives for `key` in each theme. A host reads its own keys with it.
+///
+/// # Errors
+///
+/// [`Problem::Invalid`] for a value in neither form of a colour setting.
+pub fn themed_colour_in(key: &'static str, value: &str) -> Result<Themed<Colour>, Problem> {
+    themed(key, value, COLOUR_FORMS, |part| {
+        colour(part).ok_or_else(|| invalid(key, value, COLOUR_FORMS))
+    })
 }
 
 /// One value for both themes, which `one` reads; or `light:A,dark:B` in either order, with

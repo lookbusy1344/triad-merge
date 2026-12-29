@@ -36,6 +36,7 @@ fn window(cx: &mut TestAppContext) -> AnyWindowHandle {
 fn init(cx: &mut TestAppContext) {
     let options = Options {
         settings_file: None,
+        host_keys: &[],
         language: None,
         time_offset: LocalOffset::UTC,
         watch_files: false,

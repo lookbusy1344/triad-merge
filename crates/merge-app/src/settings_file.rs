@@ -21,7 +21,7 @@ pub(crate) struct Editor {
 
 /// Why Settings… could not open the config file.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum OpenError {
+pub enum OpenError {
     #[error("no config file location: set TRIAD_CONFIG")]
     NoLocation,
     #[error("cannot write {}: {source}", path.display())]
@@ -73,6 +73,14 @@ pub(crate) fn open_with(
 ) -> Result<(), OpenError> {
     settings::write_template(path)
         .map_err(|source| OpenError::Write { path: path.to_owned(), source })?;
+    launch(path, run)
+}
+
+/// Open `path` through `run`.
+fn launch(
+    path: &Path,
+    run: impl FnOnce(Editor) -> io::Result<Option<ExitStatus>>,
+) -> Result<(), OpenError> {
     match run(editor(path)) {
         Ok(Some(status)) if !status.success() => {
             Err(OpenError::Refused { path: path.to_owned(), status })
@@ -86,6 +94,17 @@ pub(crate) fn open_with(
 fn run(mut editor: Editor) -> io::Result<Option<ExitStatus>> {
     let mut child = editor.command.spawn()?;
     editor.waits.then(|| child.wait()).transpose()
+}
+
+/// Open the file at `path` in the default text editor of the platform. The call blocks until the
+/// editor has the file, so do it off the UI thread.
+///
+/// # Errors
+///
+/// [`OpenError::Launch`] when the editor does not start, and [`OpenError::Refused`] when it
+/// refuses the file.
+pub fn open_in_editor(path: &Path) -> Result<(), OpenError> {
+    launch(path, run)
 }
 
 /// Settings…: open this process's config file off the UI thread. A failure goes to stderr,

@@ -30,10 +30,12 @@ pub use gpui_kit;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task};
 pub use merge_app::AppAssets as Assets;
 use merge_app::window::Watching;
+/// Open a file, such as the settings file, in the default text editor.
+pub use merge_app::{EditorError, open_in_editor};
 use merge_app::{ExitCode, Finish, FormError};
 use merge_cli::{CliError, Settled};
 pub use merge_config::settings::UiLanguage;
-use merge_config::settings::{self, Loaded, Settings};
+use merge_config::settings::{self, Loaded, Problem, Settings, SettingsError};
 pub use merge_view::local_time::LocalOffset;
 pub use request::Request;
 
@@ -43,6 +45,9 @@ pub struct Options {
     /// The settings file of triad; none for the defaults. Each window reads it when it opens,
     /// but its key bindings apply from [`init`]. The theme setting has no effect.
     pub settings_file: Option<PathBuf>,
+    /// The keys in the settings file that belong to the host. The windows report each other key
+    /// that they do not know.
+    pub host_keys: &'static [&'static str],
     /// The language of the windows; none for the one that the settings file names.
     pub language: Option<UiLanguage>,
     /// The offset from UTC that the windows show times at.
@@ -56,6 +61,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             settings_file: settings::path(),
+            host_keys: &[],
             language: None,
             time_offset: LocalOffset::system(),
             watch_files: true,
@@ -67,6 +73,7 @@ impl Default for Options {
 #[derive(Clone)]
 struct Host {
     settings_file: Option<PathBuf>,
+    ignored_keys: &'static [&'static str],
     watching: Watching,
 }
 
@@ -76,21 +83,26 @@ impl Global for Host {}
 /// menus, the theme and the keys of the host stay. The language and the time offset stay fixed
 /// for the process, and the text of the `gpui-component` controls takes the language too.
 pub fn init(options: Options, cx: &mut App) {
-    let Options { settings_file, language, time_offset, watch_files } = options;
-    let (settings, _) = read_settings(settings_file.as_ref());
+    let Options { settings_file, host_keys, language, time_offset, watch_files } = options;
+    let (settings, _) = read_settings(settings_file.as_ref(), host_keys);
     let system = sys_locale::get_locale();
     merge_app::set_language(language.unwrap_or(settings.ui_language), system.as_deref());
     merge_app::set_local_offset(time_offset);
     merge_app::init_embedded(&settings.key_bindings, cx);
     let watching = if watch_files { Watching::On } else { Watching::Off };
-    cx.set_global(Host { settings_file, watching });
+    cx.set_global(Host { settings_file, ignored_keys: host_keys, watching });
 }
 
-/// The settings in `file`, and the lines of it that have no use.
-fn read_settings(file: Option<&PathBuf>) -> (Settings, Vec<String>) {
+/// The settings in `file`, and the lines of it that have no use. The lines of the host have one.
+fn read_settings(file: Option<&PathBuf>, host_keys: &[&str]) -> (Settings, Vec<String>) {
     file.map_or_else(Default::default, |file| {
         let Loaded { settings, errors } = settings::load(file);
-        (settings, errors.iter().map(ToString::to_string).collect())
+        let is_of_host = |error: &SettingsError| {
+            matches!(error, SettingsError::Value { problem: Problem::UnknownKey(key), .. }
+                if host_keys.contains(&key.as_str()))
+        };
+        let errors = errors.iter().filter(|error| !is_of_host(error));
+        (settings, errors.map(ToString::to_string).collect())
     })
 }
 
@@ -172,14 +184,15 @@ pub fn open(
     on_end: impl FnOnce(End, &mut App) + 'static,
     cx: &mut App,
 ) -> Task<Result<Option<AnyWindowHandle>, OpenError>> {
-    let Some(Host { settings_file, watching }) = cx.try_global::<Host>().cloned() else {
+    let Some(Host { settings_file, ignored_keys, watching }) = cx.try_global::<Host>().cloned()
+    else {
         return Task::ready(Err(OpenError::NotInitialised));
     };
     if request.refuses_read_only() {
         return Task::ready(Err(OpenError::NotReadOnly));
     }
     let settling = cx.background_spawn(async move {
-        let (settings, errors) = read_settings(settings_file.as_ref());
+        let (settings, errors) = read_settings(settings_file.as_ref(), ignored_keys);
         let dir = request.dir.clone();
         merge_cli::prepare(request.window(&settings), settings, errors, dir)
     });
