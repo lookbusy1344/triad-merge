@@ -9,6 +9,7 @@ triad is a three-way merge and two-way diff tool. The binary is `triad-merge`.
 | `docs/DESIGN.md` | Design of what is built: reasons, decisions, measurements | A design, decision or measured figure changes. Replace the text. Never add a dated entry |
 | `docs/ARCHITECTURE.md` | Crates, main types, how a run moves through them | A crate or a module with its own role is added, or a job moves between crates |
 | `docs/USER-GUIDE.md` | Each command, jj first | A command is added or changed |
+| `docs/embedding.md` | The steps for an application that opens the windows of triad | The API of `triad-embed`, or what a host must do, changes |
 
 Cite by part and section: `DESIGN.md` §B5.8 is part B, section 5.8.
 
@@ -60,7 +61,7 @@ Run `jj --ignore-working-copy root` on its own before the first VCS command. The
 - **IMPORTANT:** if it succeeds, use `jj` for all VCS commands, `log`, `show`, `status` and `diff` included. Never run `git` on a jj repo, whatever the `gitStatus` of the session tells.
 - **IMPORTANT:** never create, move or delete a bookmark or branch without explicit permission, `main` included. `jj commit` does not change bookmarks.
 - Use conventional commits through jj, one task or sub-task for each commit. The scope names the part that the commit touches, never `triad`:
-  - a crate without `merge-` (`core`, `view`, `app`, `cli`, `session`, `syntax`, `config`)
+  - a crate without `merge-` (`core`, `view`, `app`, `cli`, `session`, `syntax`, `config`, `embed`)
   - a backend (`vcs`, `vcs-jj`, `vcs-git`)
   - a window or feature (`stack`, `absorb`, `toolbar`)
   - an area (`style`, `ci`, `release`)
@@ -175,6 +176,7 @@ Push only on explicit request. `script/agent-pre-push-hook` is a `PreToolUse` ho
 | `crates/merge-cli` | CLI library: arguments, headless modes, `inspect`, `install`. No GUI |
 | `crates/merge-app` | GPUI shell |
 | `crates/triad-merge` | Binaries `triad-merge` and `triad-merge-gui` |
+| `crates/triad-embed` | Library that opens the windows in another GPUI application (`docs/embedding.md`) |
 | `crates/vcs`, `vcs-jj`, `vcs-git` | Repository trait and its jj-lib and gix backends |
 | `fixtures/core` | Hand-written triples with expected outputs, named for their case |
 | `fixtures/syntax` | One sample file for each highlighted language |

@@ -335,7 +335,7 @@ static LOCAL_OFFSET: OnceLock<LocalOffset> = OnceLock::new();
 
 /// Fix the offset this process's windows show times at (spec §6.5). Call it once, before the
 /// first window; a later call keeps the first offset.
-pub(crate) fn set_local_offset(offset: LocalOffset) {
+pub fn set_local_offset(offset: LocalOffset) {
     if LOCAL_OFFSET.set(offset).is_err() {
         tracing::warn!(?offset, kept = ?local_offset(), "the offset is already set; it stays");
     }

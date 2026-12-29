@@ -52,7 +52,7 @@ fn stopped() -> vcs_git::testing::Fixture {
 fn open(cx: &mut TestAppContext, root: &Path, rev: Option<String>) -> Started<DirWindow> {
     let start = DirStart {
         cwd: root.to_owned(),
-        source: Source::Changes { rev },
+        source: Source::Changes { rev, read_only: false },
         discovery: Discovery::new(ConfigEnv::default()),
         title: None,
         diff: DiffOptions::default(),

@@ -1418,6 +1418,7 @@ impl DiffCli {
                 rev,
                 diff: self.diff.over(&settings.two_way()),
                 title: self.title,
+                read_only: false,
             })),
             ((Some(_), None, None), _, true) => Err(UsageError::InspectNative),
             ((Some(path), None, None), rev, false) => Ok(Invocation::Window(Window::DiffNative {
@@ -1427,6 +1428,7 @@ impl DiffCli {
                 last_change: self.last_change,
                 diff: self.diff.over(&settings.two_way()),
                 title: self.title,
+                read_only: false,
             })),
             ((Some(_), Some(_), None), Some(_), _) => Err(UsageError::RevWithTwoFiles),
             ((Some(_), Some(_), _), None, _) if self.op.is_some() => {
@@ -1811,6 +1813,7 @@ mod tests {
                 last_change: false,
                 diff: Settings::default().two_way(),
                 title: None,
+                read_only: false,
             })
         );
         assert_eq!(
@@ -1822,6 +1825,7 @@ mod tests {
                 last_change: false,
                 diff: Settings::default().two_way(),
                 title: None,
+                read_only: false,
             })
         );
         assert_eq!(
@@ -1836,6 +1840,7 @@ mod tests {
                     ..Settings::default().two_way()
                 },
                 title: Some("T".to_owned()),
+                read_only: false,
             })
         );
         assert_eq!(
@@ -1920,6 +1925,7 @@ mod tests {
                 rev: None,
                 diff: Settings::default().two_way(),
                 title: None,
+                read_only: false,
             })
         );
         assert_eq!(
@@ -1931,6 +1937,7 @@ mod tests {
                     ..Settings::default().two_way()
                 },
                 title: Some("T".to_owned()),
+                read_only: false,
             })
         );
         assert_eq!(
@@ -2250,6 +2257,7 @@ mod tests {
                     last_change: true,
                     diff: Settings::default().two_way(),
                     title: None,
+                    read_only: false,
                 })
             );
         }

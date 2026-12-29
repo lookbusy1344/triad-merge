@@ -586,7 +586,7 @@ fn equal_directories_say_so_where_the_list_starts(cx: &mut TestAppContext) {
 
 /// The window on the working copy's changes in the repository at `root`, against `rev`.
 fn changes_start(root: impl AsRef<Path>, rev: Option<&str>) -> DirStart {
-    start_on(root.as_ref(), Source::Changes { rev: rev.map(str::to_owned) })
+    start_on(root.as_ref(), Source::Changes { rev: rev.map(str::to_owned), read_only: false })
 }
 
 /// A git repository whose `HEAD` holds `a.txt` and `gone.txt`; on disk `a.txt` is edited,

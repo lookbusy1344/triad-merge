@@ -1,0 +1,196 @@
+//! What a host asks for: one window of triad, on files or on a repository.
+
+use std::path::PathBuf;
+
+use merge_config::settings::Settings;
+use merge_core::document::{Labels, MergeOptions};
+use merge_session::invocation::{
+    Absorb, Diff, DiffFlags, Merge, MergeFiles, Resolve, SemanticsFlags, Split, Stack, Window,
+};
+
+/// A window to open. Each path of a file is absolute. A path in a repository can also be
+/// relative to the directory that the request names.
+#[derive(Debug, Clone)]
+pub struct Request {
+    /// The directory in the repository; none for a request on files.
+    pub(crate) dir: Option<PathBuf>,
+    form: Form,
+    title: Option<String>,
+    read_only: bool,
+}
+
+#[derive(Debug, Clone)]
+enum Form {
+    Merge { files: MergeFiles, output: PathBuf },
+    Diff { left: PathBuf, right: PathBuf },
+    Changes { rev: Option<String> },
+    DiffFile { path: PathBuf, rev: Option<String> },
+    Resolve { path: Option<PathBuf>, rev: Option<String> },
+    Stack { revset: Option<String> },
+    Split { rev: Option<String> },
+    Absorb { from: Option<String> },
+}
+
+impl Request {
+    fn on_files(form: Form) -> Self {
+        Self { dir: None, form, title: None, read_only: false }
+    }
+
+    fn in_repository(dir: impl Into<PathBuf>, form: Form) -> Self {
+        Self { dir: Some(dir.into()), form, title: None, read_only: false }
+    }
+
+    /// The merge of `left` and `right`, which come from `base`. A save writes `output`.
+    #[must_use]
+    pub fn merge(
+        base: impl Into<PathBuf>,
+        left: impl Into<PathBuf>,
+        right: impl Into<PathBuf>,
+        output: impl Into<PathBuf>,
+    ) -> Self {
+        let files = MergeFiles { base: base.into(), left: left.into(), right: right.into() };
+        Self::on_files(Form::Merge { files, output: output.into() })
+    }
+
+    /// The differences between two files or two directories.
+    #[must_use]
+    pub fn diff(left: impl Into<PathBuf>, right: impl Into<PathBuf>) -> Self {
+        Self::on_files(Form::Diff { left: left.into(), right: right.into() })
+    }
+
+    /// The files of the working copy that differ from `rev`, in the repository that holds
+    /// `dir`. Without `rev`, from the parent of the working copy.
+    #[must_use]
+    pub fn changes(dir: impl Into<PathBuf>, rev: Option<String>) -> Self {
+        Self::in_repository(dir, Form::Changes { rev })
+    }
+
+    /// The file `path` of the working copy against `rev`. Without `rev`, against the parent of
+    /// the working copy.
+    #[must_use]
+    pub fn diff_file(
+        dir: impl Into<PathBuf>,
+        path: impl Into<PathBuf>,
+        rev: Option<String>,
+    ) -> Self {
+        Self::in_repository(dir, Form::DiffFile { path: path.into(), rev })
+    }
+
+    /// Each conflicted file of the working copy, one window after the other.
+    #[must_use]
+    pub fn resolve(dir: impl Into<PathBuf>) -> Self {
+        Self::in_repository(dir, Form::Resolve { path: None, rev: None })
+    }
+
+    /// The conflict at `path`, in the jj commit `rev` or without it in the working copy.
+    #[must_use]
+    pub fn resolve_file(
+        dir: impl Into<PathBuf>,
+        path: impl Into<PathBuf>,
+        rev: Option<String>,
+    ) -> Self {
+        Self::in_repository(dir, Form::Resolve { path: Some(path.into()), rev })
+    }
+
+    /// The conflicted jj commits in `revset`. Without it, in `conflicts() & mutable()`.
+    #[must_use]
+    pub fn stack(dir: impl Into<PathBuf>, revset: Option<String>) -> Self {
+        Self::in_repository(dir, Form::Stack { revset })
+    }
+
+    /// The split of the jj commit `rev` into more commits. Without `rev`, of `@`.
+    #[must_use]
+    pub fn split(dir: impl Into<PathBuf>, rev: Option<String>) -> Self {
+        Self::in_repository(dir, Form::Split { rev })
+    }
+
+    /// The move of the changes in the jj commit `from` into its ancestors. Without `from`, of
+    /// those in `@`.
+    #[must_use]
+    pub fn absorb(dir: impl Into<PathBuf>, from: Option<String>) -> Self {
+        Self::in_repository(dir, Form::Absorb { from })
+    }
+
+    /// The title of a merge or diff window, in place of the names of its files.
+    #[must_use]
+    pub fn title(self, title: impl Into<String>) -> Self {
+        Self { title: Some(title.into()), ..self }
+    }
+
+    /// A diff that changes no file: no pane takes an edit, and a conflict has no Resolve. For
+    /// [`Self::diff`], [`Self::changes`] and [`Self::diff_file`]. The windows of the other
+    /// requests write, so with this option they do not open.
+    #[must_use]
+    pub fn read_only(self) -> Self {
+        Self { read_only: true, ..self }
+    }
+
+    /// Whether [`Self::read_only`] is set for a window that writes.
+    pub(crate) fn refuses_read_only(&self) -> bool {
+        self.read_only
+            && match self.form {
+                Form::Diff { .. } | Form::Changes { .. } | Form::DiffFile { .. } => false,
+                Form::Merge { .. }
+                | Form::Resolve { .. }
+                | Form::Stack { .. }
+                | Form::Split { .. }
+                | Form::Absorb { .. } => true,
+            }
+    }
+
+    /// The form of this request, with the options of `settings`.
+    pub(crate) fn window(self, settings: &Settings) -> Window {
+        let Self { dir, form, title, read_only } = self;
+        let options = || DiffFlags::default().merge_options(settings, &MergeOptions::default());
+        match form {
+            Form::Merge { files, output } => Window::Merge(Merge {
+                files,
+                output,
+                options: options(),
+                flags: DiffFlags::default(),
+                semantics: SemanticsFlags::default(),
+                labels: Labels::none(),
+                title,
+                commands: None,
+                listed_at: None,
+            }),
+            Form::Diff { left, right } => Window::Diff(Diff {
+                left,
+                right,
+                diff: settings.two_way(),
+                title,
+                readonly_left: read_only,
+                readonly_right: read_only,
+            }),
+            Form::Changes { rev } => {
+                Window::DiffChanges { rev, diff: settings.two_way(), title, read_only }
+            }
+            Form::DiffFile { path, rev } => Window::DiffNative {
+                path: dir.map_or_else(|| path.clone(), |dir| dir.join(&path)),
+                rev,
+                op: None,
+                last_change: false,
+                diff: settings.two_way(),
+                title,
+                read_only,
+            },
+            Form::Resolve { path, rev } => Window::Resolve(Resolve {
+                path,
+                target: None,
+                commands: None,
+                listed_at: None,
+                options: options(),
+                flags: DiffFlags::default(),
+                semantics: SemanticsFlags::default(),
+                rev,
+                dry_run: false,
+                reuse: false,
+            }),
+            Form::Stack { revset } => Window::Stack(Stack { revset, options: options() }),
+            Form::Split { rev } => Window::Split(Split { rev, paths: Vec::new(), review: None }),
+            Form::Absorb { from } => {
+                Window::Absorb(Absorb { paths: Vec::new(), into: None, from, review: None })
+            }
+        }
+    }
+}

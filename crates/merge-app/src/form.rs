@@ -174,11 +174,12 @@ pub(crate) fn load(
             let start = dir_start(source, diff.title, diff.diff, &repo, base);
             Ok(dirs_window(start))
         }
-        Window::DiffChanges { rev, diff, title } => {
-            Ok(dirs_window(dir_start(Source::Changes { rev }, title, diff, &repo, base)))
+        Window::DiffChanges { rev, diff, title, read_only } => {
+            let source = Source::Changes { rev, read_only };
+            Ok(dirs_window(dir_start(source, title, diff, &repo, base)))
         }
-        Window::DiffNative { path, rev, op, last_change, diff, title } => {
-            let window = NativeDiff { path, rev, op, last_change, diff, title };
+        Window::DiffNative { path, rev, op, last_change, diff, title, read_only } => {
+            let window = NativeDiff { path, rev, op, last_change, diff, title, read_only };
             load_native_diff(window, repo, base, errors)
         }
         Window::History(history) => Ok(load_history(history, listing, &repo, base)),
@@ -679,6 +680,7 @@ struct NativeDiff {
     last_change: bool,
     diff: DiffOptions,
     title: Option<String>,
+    read_only: bool,
 }
 
 /// The diff window of `diff PATH`: the revision against the working-tree file, both read
@@ -689,7 +691,7 @@ fn load_native_diff(
     base: WindowSettings,
     errors: Vec<String>,
 ) -> Result<Loaded, FormError> {
-    let NativeDiff { path, rev, op, last_change, diff, title } = window;
+    let NativeDiff { path, rev, op, last_change, diff, title, read_only } = window;
     let dir = base.cwd.as_deref();
     let kind = repo.kind();
     let loaded = match &op {
@@ -705,13 +707,13 @@ fn load_native_diff(
     let merge = MergeSource::beside_right(file.clone(), native.conflict.take(), repo.discovery())
         .map(|source| Box::new(ConflictMerge::new(source, base.clone())));
     let origins = DiffLookup::Native { path: file, rev, repo: Handoff::new(repo) };
-    let (left, right) = native_sides(native, base.limit)?;
+    let (left, right) = native_sides(native, base.limit, read_only)?;
     let settings = DiffSettings { merge, ..diff_settings(title, diff, base, Some(origins), kind) };
     Ok(diff_window_of(left, right, settings, errors))
 }
 
 /// A `diff PATH` window's sides: `native`'s revision on the left, read-only, and the
-/// working-tree file on the right, which saves.
+/// working-tree file on the right, which saves unless `read_only`.
 ///
 /// # Errors
 ///
@@ -719,9 +721,10 @@ fn load_native_diff(
 pub(crate) fn native_sides(
     native: merge_session::native::NativeDiff,
     limit: ByteLimit,
+    read_only: bool,
 ) -> Result<(DiffFile, DiffFile), merge_session::SessionError> {
     let text = merge_session::read_text(&native.right, limit)?;
-    let right = DiffFile { origin: Origin::File(native.right), text, read_only: false };
+    let right = DiffFile { origin: Origin::File(native.right), text, read_only };
     let title = strings::revision_title(&native.left_at);
     Ok((DiffFile::revision(native.left, title), right))
 }

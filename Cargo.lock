@@ -9483,6 +9483,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "triad-embed"
+version = "0.9.0"
+dependencies = [
+ "gpui-kit",
+ "merge-app",
+ "merge-cli",
+ "merge-config",
+ "merge-core",
+ "merge-session",
+ "merge-view",
+ "sys-locale",
+ "tempfile",
+ "thiserror 2.0.23",
+ "vcs-jj",
+]
+
+[[package]]
 name = "triad-merge"
 version = "0.9.0"
 dependencies = [

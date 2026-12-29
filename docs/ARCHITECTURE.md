@@ -4,11 +4,12 @@ This file gives the layout of the code: what each crate does, its main types, an
 
 ## 1. Crates and layers
 
-triad is a Cargo workspace of twelve crates in six layers. Layer 0 holds the shared content limits and bounded reads. Layer 1 holds the engine and the VCS contract, which know nothing of the crates above them. Layer 5 at the top holds the binaries, which connect all the parts. A crate uses only crates in lower layers (`DESIGN.md` §A13.7).
+triad is a Cargo workspace of thirteen crates in six layers. Layer 0 holds the shared content limits and bounded reads. Layer 1 holds the engine and the VCS contract, which know nothing of the crates above them. Layer 5 at the top holds the binaries and the library for other applications, which connect all the parts. A crate uses only crates in lower layers (`DESIGN.md` §A13.7).
 
 | Layer | Crate | Role | Depends on |
 |---|---|---|---|
 | 5 | `triad-merge` | The binaries `triad-merge` and `triad-merge-gui`. | `merge-cli`, `merge-app`, `merge-session`, `merge-config` |
+| 5 | `triad-embed` | The library that opens the windows in the process of another GPUI application. | `merge-cli`, `merge-app`, `merge-session`, `merge-config`, `merge-core`, `merge-view` |
 | 4 | `merge-cli` | The argument parser and all forms that run without a window. No GPUI. | `merge-session`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
 | 4 | `merge-app` | The GPUI shell: windows, panes, toolbar, menus, keys. | `merge-session`, `merge-view`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
 | 3 | `merge-session` | The layer under both front ends: semantics, repository discovery, load, save, recovery, exit codes. | `merge-config`, `merge-syntax`, `vcs-git`, `vcs-jj`, `merge-core`, `vcs`, `merge-content` |
@@ -24,7 +25,8 @@ triad is a Cargo workspace of twelve crates in six layers. Layer 0 holds the sha
 Read the diagram from the top down. The binaries are at the top. The shared content limits are below the engine and the VCS contract. Each arrow points from a crate to a crate that it uses. The diagram shows the main uses. The table lists all dependencies.
 
 ```
-5 binaries                  triad-merge
+5 binaries,            triad-merge, triad-embed
+  library
                                  │
                     ┌────────────┴──────────────┐
                     ▼                           ▼
@@ -44,7 +46,7 @@ Read the diagram from the top down. The binaries are at the top. The shared cont
   VCS contract
 ```
 
-`merge-cli` and `merge-app` both use `merge-session`. Only `merge-app` uses `merge-view`. `merge-core` and `vcs` know nothing of each other.
+`merge-cli` and `merge-app` both use `merge-session`. Of the front ends, only `merge-app` uses `merge-view`. `merge-core` and `vcs` know nothing of each other.
 
 The design has three boundaries:
 
@@ -524,4 +526,14 @@ The binaries. The crate holds no logic.
 - `gui.rs` (`triad-merge-gui`): the Windows GUI-subsystem entry point. It takes the same command line and runs window forms itself.
 - `build.rs` and `triad.rc`: put `images/triad.ico` into the two Windows programs.
 
-The crate uses `merge-cli` and `merge-app`, so it is the only place where the GUI and the CLI meet.
+The crate uses both `merge-cli` and `merge-app`. Only `triad-embed` also does.
+
+## 12. `triad-embed`
+
+The library for another GPUI application, the host. [embedding.md](embedding.md) gives the steps for a host.
+
+- `Request` names a window and its inputs. It becomes an `invocation::Window` with the options of the config file.
+- `open` settles the form through `merge_cli::prepare`, as the command does. Then it calls `merge_app::open_form`. Both load off the UI thread.
+- `End` gives the outcome, the reports and the problems to the callback of the host.
+- `init` calls `merge_app::init_embedded`, and fixes the language and the time offset.
+- `examples/host.rs` is a host with two buttons.

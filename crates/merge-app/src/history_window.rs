@@ -166,7 +166,7 @@ fn load(
             let (mut native, commit) =
                 merge_session::native::load_at_operation(&mut repo, &path, &version.operation)?;
             let merge = MergeSource::beside_right(path.clone(), native.conflict.take(), discovery);
-            let (left, right) = crate::form::native_sides(native, repo.discovery().limit())?;
+            let (left, right) = crate::form::native_sides(native, repo.discovery().limit(), false)?;
             let rev = Some(RevSpec::Commit(commit));
             let origins = DiffLookup::Native { path, rev, repo: Handoff::new(repo) };
             Ok(Loaded { left, right, title: None, origins: Some(origins), merge })

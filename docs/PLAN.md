@@ -25,6 +25,8 @@ The conformance suite covers git, jj and internal jj repositories, with six chec
 
 Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-core 0.48.0, gix 0.90, gpui-kit 1.1.0 on GPUI 0.3.0. Their `PATCHES.md` files document the vendored `gpui-base` editor patch and the test-only `jj-local-util` flush patch. Dependency issues are in `gpui-kit-issues.md` and `gix-issues.md`.
 
+Another GPUI application can open the windows in its own process through `triad-embed` ([embedding.md](embedding.md)).
+
 `DESIGN.md` §A13.8 gives the build profiles and their sizes. CI tests Linux, macOS and Windows. The release checks include Linux and Windows ARM64. Weekly workflows run benchmarks and security audits. The recorded full suite takes 19 s on macOS and 89 s on the Windows runner of CI (`DESIGN.md` §A13.5). CI results and the release history are in GitHub and jj.
 
 ## 2. Next steps
@@ -32,10 +34,7 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 Performance has the highest priority.
 
 1. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-2. Let another GPUI application open the windows of triad in its own process. `merge_app::open_form` opens a form in an `App` that runs, `merge_app::init_embedded` leaves its menus, theme and keys alone, and each window reports its end to its own opener (`DESIGN.md` §A6.4). The remaining work, in order:
-   - Add the `triad-embed` crate, with an example host.
-   - Write the instructions for a host.
-3. Prepare 1.0.
+2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 

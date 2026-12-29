@@ -500,6 +500,15 @@ The root `Cargo.toml` sets two shipping profiles. `release` aborts on panic and 
 
 **One save.** `EncodedOutput::new(document, ending)` encodes; `write(path)` writes (`io::WriteError`); `save(path, record, run)` writes, then records the save in the run's repository (`SaveError::Encode` and `SaveError::Write` wrote nothing; `SaveError::Record` wrote the file and keeps the `VcsError`). The merge window builds, encodes and saves on a background thread, from a `PendingOutput`.
 
+#### A13.9 Windows in another application
+
+`triad-embed` opens the windows in the process of another GPUI application.
+
+- It opens windows, and exports no views. The windows own their close questions, their saves and their recovery journals, which a view in a window of the host cannot do.
+- It settles each request through `merge_cli::prepare`, the code that the command uses. Thus a request gets the same semantics, listings and errors as the command.
+- It opens the repository itself, by its path. The host can then use its own version of `jj-lib`, and triad always reads the head operation.
+- The theme, the menus and the keys belong to the host (§A6.4). The language and the time offset are for the process, because `gpui-component` holds one language.
+
 ### A14 Search and replace
 
 - **Editors.** The result and both diff panes use gpui-component's search panel; the diff window's left pane is `replaceable(false)`.

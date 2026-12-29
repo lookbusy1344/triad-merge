@@ -57,8 +57,9 @@ pub enum Source {
     /// `diff LEFT_DIR RIGHT_DIR`: two directories, and whether each side is read-only.
     Dirs { left: PathBuf, right: PathBuf, readonly: [bool; 2] },
     /// `diff [--rev REV]`: the working copy's changes against `rev`, or its parent revision,
-    /// in the repository holding the working directory.
-    Changes { rev: Option<String> },
+    /// in the repository holding the working directory. `read_only`: no diff window writes
+    /// the working-copy file.
+    Changes { rev: Option<String>, read_only: bool },
     /// `diff --since OLD [-r REV]`: a jj change against its earlier version `since`,
     /// rebased onto the change's parents. Both sides are read-only.
     Interdiff { since: String, rev: Option<String> },
@@ -173,7 +174,7 @@ fn list(source: &Source, cwd: &Path, discovery: &Discovery) -> Listed {
         Source::Dirs { left, right, .. } => dir_diff::changed_files(left, right, discovery.limit())
             .map(|files| (files, None))
             .map_err(LoadError::from),
-        Source::Changes { rev } => {
+        Source::Changes { rev, .. } => {
             let mut repo = discovery.find([cwd]);
             let Listing { against, files } = native::changed_files(&mut repo, rev.as_deref())?;
             Ok((files, Some(Compared::Changes(against))))
@@ -373,11 +374,13 @@ pub(crate) fn open_diff(
 }
 
 /// The sides for `file` of a [`Source::Changes`] listing: the file at the listing's
-/// revision on the left, read-only, and the working-copy file on the right. A file deleted on
+/// revision on the left, read-only, and the working-copy file on the right, which saves
+/// unless `read_only`. A file deleted on
 /// disk opens an empty, read-only right side. An image opens in the image window.
 fn load_changed(
     file: &ChangedFile,
     against: &Against,
+    read_only: bool,
     discovery: &Discovery,
 ) -> Result<LoadedFile, LoadError> {
     let shown = shown_name(file);
@@ -409,7 +412,7 @@ fn load_changed(
             (left, DiffFile::revision(empty, strings::no_file(&shown)))
         }
         Change::Added | Change::Modified | Change::Renamed { .. } | Change::Copied { .. } => {
-            crate::form::native_sides(loaded, repo.discovery().limit())?
+            crate::form::native_sides(loaded, repo.discovery().limit(), read_only)?
         }
     };
     let kind = repo.kind();
@@ -510,7 +513,9 @@ impl DirWindow {
             Source::Dirs { left, right, readonly } => {
                 Source::Dirs { left: left.clone(), right: right.clone(), readonly: *readonly }
             }
-            Source::Changes { rev } => Source::Changes { rev: rev.clone() },
+            Source::Changes { rev, read_only } => {
+                Source::Changes { rev: rev.clone(), read_only: *read_only }
+            }
             Source::Interdiff { since, rev } => {
                 Source::Interdiff { since: since.clone(), rev: rev.clone() }
             }
@@ -566,8 +571,11 @@ impl DirWindow {
                     load_file(&listed, [left, right], readonly, cwd, &discovery)
                 })
             }
-            (_, Some(Compared::Changes(against))) => {
-                cx.background_spawn(async move { load_changed(&listed, &against, &discovery) })
+            (source, Some(Compared::Changes(against))) => {
+                let read_only = matches!(source, Source::Changes { read_only: true, .. });
+                cx.background_spawn(async move {
+                    load_changed(&listed, &against, read_only, &discovery)
+                })
             }
             (_, Some(Compared::Interdiff { root, interdiff })) => cx.background_spawn(async move {
                 load_interdiff(&listed, &root, &interdiff, &discovery)

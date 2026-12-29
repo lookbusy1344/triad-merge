@@ -1,0 +1,34 @@
+[package]
+name = "triad-embed"
+description = "The windows of triad in the process of another GPUI application."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+# One integration-test binary: tests/main.rs declares each file as a module.
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+merge-app.workspace = true
+# Settles each form as the command does.
+merge-cli.workspace = true
+merge-config.workspace = true
+merge-core.workspace = true
+merge-session.workspace = true
+merge-view.workspace = true
+sys-locale.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+vcs-jj = { workspace = true, features = ["testing"] }
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
