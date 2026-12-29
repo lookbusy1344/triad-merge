@@ -122,8 +122,8 @@ fn on_disk_change() -> [SharedString; 2] {
 }
 
 /// The key contexts of the bindings in [`crate::init`].
-pub(crate) const DIFF_CONTEXT: &str = "DiffWindow";
-pub(crate) const PANE_CONTEXT: &str = "DiffPane";
+pub(crate) const DIFF_CONTEXT: &str = "TriadDiffWindow";
+pub(crate) const PANE_CONTEXT: &str = "TriadDiffPane";
 
 /// The banner's element id.
 pub const BANNER_ID: &str = "banner";

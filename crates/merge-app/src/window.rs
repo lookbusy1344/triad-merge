@@ -262,8 +262,8 @@ pub const SOFT_WRAP_MAX_LINES: usize = 10_000;
 pub(crate) const INTRALINE_ALPHA: f32 = 0.35;
 
 /// The key contexts of the bindings in [`crate::init`].
-pub(crate) const WINDOW_CONTEXT: &str = "MergeWindow";
-pub(crate) const RESULT_CONTEXT: &str = "MergeResult";
+pub(crate) const WINDOW_CONTEXT: &str = "TriadMergeWindow";
+pub(crate) const RESULT_CONTEXT: &str = "TriadMergeResult";
 
 pub use crate::go_to_line::{GO_TO_LINE_FIELD_ID, GO_TO_LINE_HELP_ID, GO_TO_LINE_ID};
 pub use crate::input_find::{input_match_count_id, input_match_next_id, input_match_previous_id};

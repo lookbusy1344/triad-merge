@@ -46,7 +46,7 @@ pub use crate::file_list::{COUNT_ID, INSTRUCTIONS_ID, KEEP_ALL_ID, LIST_ID, file
 pub use crate::window::page_version_id;
 
 /// The key context around a page's own.
-const CONTEXT: &str = "TreeWindow";
+const CONTEXT: &str = "TriadTreeWindow";
 
 /// What the window opens with.
 pub struct TreeStart {

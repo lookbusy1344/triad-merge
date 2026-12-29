@@ -17,6 +17,7 @@ mod diff;
 mod diff_resolve;
 mod dirs;
 mod edit_tree;
+mod embedded;
 mod evolog;
 mod git_select;
 mod history;

@@ -82,10 +82,11 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds,
+    AnyWindowHandle, App, Bounds, Global, Menu, MenuItem, Pixels, SharedString, Size, WindowBounds,
     actions, px,
 };
 
+pub use assets::AppAssets;
 pub use form::{FormError, open_form};
 pub use id_chip::{CopyIds, chip_id};
 use merge_config::keybind::{KeyAction, KeyBindings};
@@ -95,7 +96,8 @@ pub use run::run;
 pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
 /// Give the windows `colours`' ID chips, and hold them, and the title bars and prompts macOS
-/// draws for them, to `theme`'s appearance. [`Theme::System`] takes the system's as the window opens (spec §6.4).
+/// draws for them, to `theme`'s appearance. [`Theme::System`] takes the system's as the window
+/// opens (spec §6.4). In the application of another program, the theme stays.
 fn apply_theme(
     theme: merge_config::settings::Theme,
     colours: &merge_config::settings::Colours,
@@ -104,6 +106,9 @@ fn apply_theme(
     use gpui_kit::WindowAppearance;
     use merge_config::settings::Theme;
     id_chip::install(colours, cx);
+    if is_embedded(cx) {
+        return;
+    }
     let appearance = match theme {
         Theme::System => cx.window_appearance(),
         Theme::Light => WindowAppearance::Light,
@@ -351,6 +356,35 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     corners::install(cx);
     install_caret_blink(cx);
     syntax_colours::install(cx);
+    keys::bind_global(bindings, cx);
+    init_windows(bindings, cx);
+    cx.on_action(|_: &OpenSettings, cx| settings_file::open(cx));
+    cx.on_action(|_: &About, cx| about::show(cx));
+    cx.set_menus(menus(ViewTicks::default()));
+    menu_bar::publish(menus(ViewTicks::default()), cx);
+}
+
+/// Marks an application of another program, which owns its menus, theme and app-wide actions.
+struct Embedded;
+
+impl Global for Embedded {}
+
+/// Whether the windows open in the application of another program.
+fn is_embedded(cx: &App) -> bool {
+    cx.has_global::<Embedded>()
+}
+
+/// Prepare the application of another program for triad's windows, with `bindings` as their
+/// keys. Call it once, after `gpui_kit::init`. The application keeps its menus, its theme and
+/// its handlers of [`OpenSettings`] and [`About`]. The keys act only in triad's windows. The
+/// grammars of `gpui-component`, which all editors of the process share, get triad's queries.
+pub fn init_embedded(bindings: &KeyBindings, cx: &mut App) {
+    cx.set_global(Embedded);
+    init_windows(bindings, cx);
+}
+
+/// Set up what the windows need in any application: the grammars and their own keys.
+fn init_windows(bindings: &KeyBindings, cx: &mut App) {
     syntax::register_queries();
     keys::bind(bindings, cx);
     menu_button::init(cx);
@@ -360,10 +394,6 @@ pub fn init_with(bindings: &KeyBindings, cx: &mut App) {
     route_view::init(cx);
     history_window::init(cx);
     converge_window::init(cx);
-    cx.on_action(|_: &OpenSettings, cx| settings_file::open(cx));
-    cx.on_action(|_: &About, cx| about::show(cx));
-    cx.set_menus(menus(ViewTicks::default()));
-    menu_bar::publish(menus(ViewTicks::default()), cx);
 }
 
 /// Each phase of the caret's blink, shown or hidden.

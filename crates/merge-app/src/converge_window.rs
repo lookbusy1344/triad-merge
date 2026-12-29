@@ -45,14 +45,17 @@ use crate::version_files::{self, FilesHost, Fix, Opens, VersionFiles};
 use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, button, ignore_closed_view, strings, tooltip};
 
-actions!(converge_window, [TakeParents, TakeDescription, TakeAuthor, FocusNext, FocusPrevious]);
+actions!(
+    triad_converge_window,
+    [TakeParents, TakeDescription, TakeAuthor, FocusNext, FocusPrevious]
+);
 
 /// The key context of the window's lists and its description field.
-const CONTEXT: &str = "ConvergeWindow";
+const CONTEXT: &str = "TriadConvergeWindow";
 /// The description field in [`CONTEXT`], whose own keys take Tab.
-const FIELD_CONTEXT: &str = "ConvergeWindow > Input";
+const FIELD_CONTEXT: &str = "TriadConvergeWindow > Input";
 /// The key context of the copies, beside a list's own, while the field has no focus.
-const COPIES_CONTEXT: &str = "ConvergeCopies";
+const COPIES_CONTEXT: &str = "TriadConvergeCopies";
 
 /// The element ids tests look up.
 pub const REFRESH_ID: &str = "converge-refresh";

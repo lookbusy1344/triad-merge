@@ -4,8 +4,8 @@
 use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{GlobalState, TitleBar, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Entity, Hsla, IntoElement, Menu, ParentElement as _, Pixels, Styled as _,
-    Window, WindowOptions, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Entity, Hsla, IntoElement, Menu, ParentElement as _, Pixels,
+    Styled as _, Window, WindowOptions, prelude::FluentBuilder as _, px,
 };
 
 use crate::{Cancel, ViewTicks, logo, strings, toolbar};
@@ -42,18 +42,19 @@ pub(crate) struct WindowMenu {
 
 impl WindowMenu {
     pub(crate) fn new(cx: &mut App) -> Self {
-        Self { bar: IN_WINDOW.then(|| AppMenuBar::new(cx)), shown: None }
+        let own = IN_WINDOW && !crate::is_embedded(cx);
+        Self { bar: own.then(|| AppMenuBar::new(cx)), shown: None }
     }
 
-    /// The window's own bar; none on macOS.
+    /// The window's own bar; none on macOS or in the application of another program.
     pub(crate) fn bar(&self) -> Option<&Entity<AppMenuBar>> {
         self.bar.as_ref()
     }
 
     /// Put `ticks` in the menu bars while the window is active and they changed: the global
-    /// bar, and the window's own bar where there is one.
+    /// bar, and the window's own bar where there is one. The menus of another program stay.
     pub(crate) fn show(&mut self, ticks: ViewTicks, window: &Window, cx: &mut App) {
-        if !window.is_window_active() || self.shown == Some(ticks) {
+        if crate::is_embedded(cx) || !window.is_window_active() || self.shown == Some(ticks) {
             return;
         }
         self.shown = Some(ticks);
@@ -81,10 +82,16 @@ pub(crate) fn title_bar(full_screen: bool, fill: Hsla) -> TitleBar {
     TitleBar::new().bg(fill).when(full_screen && !IN_WINDOW, |bar| bar.pl(FULL_SCREEN_INSET))
 }
 
+/// The close button of a title bar: it cancels.
+fn cancel(_: &ClickEvent, window: &mut Window, cx: &mut App) {
+    window.dispatch_action(Box::new(Cancel), cx);
+}
+
 /// The top of a window with a toolbar: the title bar, then `tools`. On Linux and Windows the
-/// title bar holds the mark and the menus `bar`, and its close button cancels, as the key
-/// does, so that unsaved work is asked about. On macOS, where `bar` is none, it holds `tools`
-/// beside the traffic lights; in full screen, which hides them, it gives up their room. `fill` is the chrome tone.
+/// title bar holds the mark and the menus `bar`. Without `bar`, it holds `tools`: on macOS
+/// beside the traffic lights, whose room it gives up in full screen, which hides them. Its
+/// close button cancels, as the key does, so that unsaved work is asked about. `fill` is the
+/// chrome tone.
 pub(crate) fn render(
     bar: Option<&Entity<AppMenuBar>>,
     tools: impl IntoElement,
@@ -99,12 +106,14 @@ pub(crate) fn render(
             .child(
                 TitleBar::new()
                     .bg(fill)
-                    .on_close_window(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx))
+                    .on_close_window(cancel)
                     .child(h_flex().gap_2().child(toolbar::mark(dark)).child(bar)),
             )
             .child(tools)
             .into_any_element(),
-        None => title_bar(full_screen, fill).child(tools).into_any_element(),
+        None => {
+            title_bar(full_screen, fill).on_close_window(cancel).child(tools).into_any_element()
+        }
     }
 }
 

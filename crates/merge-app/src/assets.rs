@@ -39,7 +39,8 @@ icon_assets!(
 );
 
 /// GPUI Kit's component icons, the toolbar's icons, which the component set lacks, and the logo.
-pub(crate) struct AppAssets;
+/// An application that opens triad's windows adds them to its own asset source.
+pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {

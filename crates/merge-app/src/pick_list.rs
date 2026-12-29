@@ -19,10 +19,10 @@ use gpui_kit::{
 use std::sync::{Arc, LazyLock};
 use vcs::IdKind;
 
-actions!(pick_list, [SelectNext, SelectPrevious, Activate, Leave]);
+actions!(triad_pick_list, [SelectNext, SelectPrevious, Activate, Leave]);
 
 /// The key context of a focused list.
-pub(crate) const CONTEXT: &str = "PickList";
+pub(crate) const CONTEXT: &str = "TriadPickList";
 /// A list row (`docs/STYLE.md`).
 pub(crate) const ROW_HEIGHT: Pixels = px(24.);
 

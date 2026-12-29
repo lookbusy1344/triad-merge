@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
-pub(crate) const CONTEXT: &str = "ToolWindow";
+pub(crate) const CONTEXT: &str = "TriadToolWindow";
 /// The header, as tall as Zed's panel headers (`docs/STYLE.md`).
 const HEADER_HEIGHT: Pixels = px(32.);
 /// The height of the header's summary: a button's, so it lines up with the buttons.

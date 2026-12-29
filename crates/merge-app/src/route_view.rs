@@ -45,7 +45,7 @@ use crate::window::WindowSettings;
 use crate::{Finish, NextDifference, PreviousDifference, strings};
 
 actions!(
-    route_view,
+    triad_route_view,
     [
         KeepChange,
         SendTo1,
@@ -72,7 +72,7 @@ actions!(
 );
 
 /// The key context of the files and the panes, where the keys route the current change.
-pub(crate) const CHANGES_CONTEXT: &str = "RoutedChanges";
+pub(crate) const CHANGES_CONTEXT: &str = "TriadRoutedChanges";
 
 /// The lower half of the column: the heading and the list of the host's commits.
 pub const COMMITS_ID: &str = "route-commits";
@@ -84,8 +84,8 @@ pub const COMMITS_COUNT_ID: &str = "route-commits-count";
 const COLUMN_WIDTH: Pixels = px(320.);
 
 const ENTER: &str = "enter";
-const CHANGES_LIST_CONTEXT: &str = "RoutedChanges > PickList";
-const CHANGES_PANE_CONTEXT: &str = "RoutedChanges > Input";
+const CHANGES_LIST_CONTEXT: &str = "TriadRoutedChanges > TriadPickList";
+const CHANGES_PANE_CONTEXT: &str = "TriadRoutedChanges > Input";
 
 /// Bind the keys that route the current change: 1 to 9 send it to that target, 0 keeps it.
 /// With Shift they route every change of its file.

@@ -33,10 +33,10 @@ use crate::{ExitCode, ignore_closed_view, strings, tooltip};
 use gpui_kit::SharedString;
 use merge_session::resolve::ConflictPair;
 
-actions!(history_window, [CompareCurrent]);
+actions!(triad_history_window, [CompareCurrent]);
 
 /// The key context of the versions, beside a list's own.
-const VERSIONS_CONTEXT: &str = "HistoryVersions";
+const VERSIONS_CONTEXT: &str = "TriadHistoryVersions";
 
 /// Bind the versions' own key: Space compares the selected version with the current file.
 pub(crate) fn init(cx: &mut App) {

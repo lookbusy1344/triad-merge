@@ -28,7 +28,7 @@ use crate::{ExitCode, Finish, strings};
 use merge_core::merge3::{LEFT, RIGHT};
 
 /// The key context of the panes, where Escape closes the window.
-const CONTEXT: &str = "ImageWindow";
+const CONTEXT: &str = "TriadImageWindow";
 
 /// Bind Escape, which closes the window as Cancel does.
 pub(crate) fn init(cx: &mut App) {

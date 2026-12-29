@@ -109,7 +109,7 @@ Each pane of the merge, diff, split and absorb windows has the heading `window::
 
 The directory, stack, history, evolog, absorb, split and converge windows use `tool_window` and `pick_list`, after the git panel of Zed. A new window that shows lists also uses them.
 
-- **Frame.** `tool_window::frame` fills the window with the background of the theme, at 12 px text. It holds the `ToolWindow` key context. Escape in a list, Cancel (⌘W) and Save & Exit (⌘Q) close the window through the same check as its close button.
+- **Frame.** `tool_window::frame` fills the window with the background of the theme, at 12 px text. It holds the `TriadToolWindow` key context. The name of each key context starts with `Triad`, so that no key acts in a window of another application (`DESIGN.md` §A6.4). Escape in a list, Cancel (⌘W) and Save & Exit (⌘Q) close the window through the same check as its close button.
 - **Title bar.** The window draws it (§ Title bar), and it holds the title, the summary and the buttons, 8 px apart.
   - At the left: the title in `foreground`, then a muted summary that counts what the list holds, such as `10 files` or `4 commits`.
   - A title that is too long ends in an ellipsis. In a narrow window, the title gives up its width first, then the note, then the summary. The buttons keep their width.

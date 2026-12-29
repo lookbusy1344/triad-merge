@@ -19,7 +19,7 @@ use crate::i18n::{self, Locale};
 use crate::menu_button::{Item, MenuButton, Run};
 use crate::window::TOOLBAR_ID;
 use crate::{
-    About, ClearChoice, Find, GoToLine, NextConflict, NextDifference, PreviousConflict,
+    ClearChoice, Find, GoToLine, NextConflict, NextDifference, PreviousConflict,
     PreviousDifference, Redo, Save, SaveAndExit, TakeLeftThenRight, TakeRightThenLeft, ToggleBase,
     ToggleBasePane, ToggleExecutable, ToggleLeft, ToggleRight, ToggleSoftWrap, ToggleSyntax,
     ToggleWhitespace, Undo,
@@ -487,7 +487,7 @@ pub(crate) fn mark(dark: bool) -> Stateful<Div> {
             window.prevent_default();
             cx.stop_propagation();
         })
-        .on_click(|_: &ClickEvent, window, cx| window.dispatch_action(Box::new(About), cx));
+        .on_click(|_: &ClickEvent, _, cx| crate::about::show(cx));
     tooltip::wrap(MARK_ID, button, tooltip::build(strings::about_title()))
 }
 

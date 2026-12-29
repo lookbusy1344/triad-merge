@@ -32,8 +32,7 @@ Toolchain: stable Rust 1.100, `rust-version` 1.100. Dependencies: jj-lib and jj-
 Performance has the highest priority.
 
 1. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-2. Let another GPUI application open the windows of triad in its own process. `merge_app::open_form` opens a form in an `App` that runs, and each window reports its end to its own opener (`DESIGN.md` §A6.4). The remaining work, in order:
-   - Make the menus, theme and keys of the application optional.
+2. Let another GPUI application open the windows of triad in its own process. `merge_app::open_form` opens a form in an `App` that runs, `merge_app::init_embedded` leaves its menus, theme and keys alone, and each window reports its end to its own opener (`DESIGN.md` §A6.4). The remaining work, in order:
    - Add the `triad-embed` crate, with an example host.
    - Write the instructions for a host.
 3. Prepare 1.0.
