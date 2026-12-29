@@ -83,6 +83,7 @@ use crate::ExitCode;
 use crate::alert;
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::choice::{self, Choice, MenuChoice};
+use crate::closing::WriteTask;
 use crate::conflict_view::StandIn;
 use crate::contrast::{over, readable};
 use crate::diff_window::DiffWindow;
@@ -261,6 +262,9 @@ pub const SOFT_WRAP_MAX_LINES: usize = 10_000;
 /// The opacity of the marks on characters that differ, in the top panes and the diff panes.
 pub(crate) const INTRALINE_ALPHA: f32 = 0.35;
 
+/// The longest line, its ending included, whose cell has all of its text in its name. Each
+/// frame copies the names.
+const NAMED_LINE_BYTES: usize = 16 * 1024;
 /// The key contexts of the bindings in [`crate::init`].
 pub(crate) const WINDOW_CONTEXT: &str = "TriadMergeWindow";
 pub(crate) const RESULT_CONTEXT: &str = "TriadMergeResult";
@@ -899,9 +903,9 @@ pub struct MergeWindow {
     save_note: Option<SharedString>,
     /// The latest copy being written. Each copy waits for the one before, and the window
     /// exits only once the last has landed.
-    copying: Option<Task<()>>,
+    copying: Option<WriteTask>,
     /// A save's write and record, running off the UI thread while the session is saving.
-    save_task: Option<Task<()>>,
+    save_task: Option<WriteTask>,
     go_to_line: go_to_line::Field,
     /// The input panes' matches of the result search's query.
     input_find: input_find::Found,
@@ -3090,7 +3094,7 @@ impl MergeWindow {
                         let label = strings::cell_label(
                             title,
                             cell.map(|(n, text, part)| {
-                                (n, text[part.bytes.clone()].trim_end_matches(['\n', '\r']))
+                                (n, named_text(text, part).trim_end_matches(['\n', '\r']))
                             }),
                             deleted,
                         );
@@ -3728,6 +3732,12 @@ fn segment_text(
 /// The lookalike characters of the line `text` that `marking` marks, in bytes of the line.
 fn line_lookalikes(marking: Option<Marking>, text: &str) -> impl Iterator<Item = Range<usize>> {
     marking.into_iter().flat_map(move |marking| marking.line(text))
+}
+
+/// The text of a line that its cell's name holds: all of it, or of a very long line the `part`
+/// that the pane draws.
+fn named_text<'a>(text: &'a str, part: &Part) -> &'a str {
+    if text.len() <= NAMED_LINE_BYTES { text } else { &text[part.bytes.clone()] }
 }
 
 /// The lookalike characters that `marking` marks in `part` of the line `text`, in bytes of the

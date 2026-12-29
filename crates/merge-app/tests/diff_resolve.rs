@@ -240,6 +240,62 @@ fn a_merge_from_the_resolve_button_that_fails_tells_the_opener_of_the_list_why(
     assert_eq!(windows::<DiffWindow>(cx).len(), 1);
 }
 
+/// How the diff window goes while the merge window that it opened saves.
+#[derive(Clone, Copy, Debug)]
+enum Goes {
+    /// The host removes the diff window.
+    Removed,
+    /// The host removes the merge window, then the user closes the diff window.
+    Closed,
+}
+
+fn remove(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    window.update(cx, |_, window, _| window.remove_window()).expect("the window is open");
+}
+
+/// The save of the merge makes the file the same as `HEAD`, so the list has no file after it.
+#[gpui_kit::test(iterations = 2)]
+fn a_list_shows_the_save_of_a_merge_that_opened_from_a_diff(cx: &mut TestAppContext) {
+    for goes in [Goes::Removed, Goes::Closed] {
+        for steps in 0.. {
+            let fixture = stopped();
+            let root = fixture.root().as_std_path();
+            fixture.write("a.txt", b"<<<<<<< ours\nleft\n");
+            let started = open(cx, root, None);
+            let (diff, _) = only_window::<DiffWindow>(cx);
+            fixture.write("a.txt", MARKERS);
+            click(cx, diff, RESOLVE_ID);
+            let (merge, _) = only_window::<MergeWindow>(cx);
+            click(cx, merge, pick_id(LEFT_PANE, FIRST_ROW));
+            act(cx, merge, |window, cx| {
+                window.render_frame(cx);
+                window.press("secondary-s", cx);
+            });
+            let saving = (0..steps).all(|_| cx.executor().tick());
+            match goes {
+                Goes::Removed => remove(cx, diff),
+                Goes::Closed => {
+                    remove(cx, merge);
+                    act(cx, diff, |window, cx| window.press("secondary-w", cx));
+                }
+            }
+            cx.run_until_parked();
+            assert_eq!(std::fs::read(root.join("a.txt")).expect("a.txt reads"), LEFT);
+            assert_eq!(cx.windows(), [started.window], "{goes:?}, after {steps} steps");
+            let listed = act(cx, started.window, |window, cx| {
+                window.render_frame(cx);
+                window.try_find(file_id(0)).is_some()
+            });
+            assert!(!listed, "{goes:?}, after {steps} steps");
+            press(cx, started.window, "escape");
+            assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+            if !saving {
+                break;
+            }
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn the_resolve_button_opens_a_merge_again_after_a_removal_of_the_first(cx: &mut TestAppContext) {
     let fixture = stopped();

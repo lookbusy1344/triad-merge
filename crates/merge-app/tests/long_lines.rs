@@ -84,6 +84,20 @@ fn a_scrolled_long_line_names_only_the_part_it_shows(cx: &mut TestAppContext) {
     assert!(name.chars().count() < MOST_NAMED, "{} characters", name.chars().count());
 }
 
+/// Spec §6.5: a cell's name holds its text. The pane draws only a part of this line.
+#[gpui_kit::test]
+fn a_long_line_of_up_to_16_kib_names_all_its_text(cx: &mut TestAppContext) {
+    const KIB: usize = 1024;
+    for (length, whole) in [(16 * KIB, true), (16 * KIB + 1, false)] {
+        // The line feed counts too.
+        let line = format!("start{}end", "x".repeat(length - "start".len() - "end".len() - 1));
+        let (window, _) = scrolled(cx, &line, 0.);
+        let name = label(cx, window, cell_id(PANE, ROW));
+        assert!(name.contains(": startx"), "{length}");
+        assert_eq!(name.ends_with("xend"), whole, "{length}");
+    }
+}
+
 #[gpui_kit::test]
 fn an_unscrolled_long_line_names_its_start(cx: &mut TestAppContext) {
     let (window, _) = scrolled(cx, &numbered("w"), 0.);
@@ -140,6 +154,26 @@ fn a_line_off_the_columns_draws_whole_once_it_scrolls(cx: &mut TestAppContext) {
     let name = label(cx, open.0, cell_id(PANE, ROW));
     assert!(name.contains("w00000") && name.contains("w09999"));
     assert_eq!(press(cx, &open, 10., 1), InputSelection::caret(LEFT, 35_010));
+}
+
+/// A combining mark does not make a pane draw the whole of a long line.
+#[gpui_kit::test]
+fn an_unscrolled_line_with_combining_marks_draws_a_part(cx: &mut TestAppContext) {
+    let (window, _) = scrolled(cx, &numbered("ที่"), 0.);
+    let name = label(cx, window, cell_id(PANE, ROW));
+    assert!(name.contains("ที่00000 ที่00001") && !name.contains("ที่09999"));
+}
+
+/// Marks that all draw on one character do not make a pane draw the whole of a long line.
+#[gpui_kit::test]
+fn an_unscrolled_line_with_a_long_run_of_marks_draws_a_part(cx: &mut TestAppContext) {
+    let marks = "\u{0301}".repeat(100_000);
+    for lead in ["x", ""] {
+        let (window, _) = scrolled(cx, &format!("{lead}{marks}end"), 0.);
+        let name = label(cx, window, cell_id(PANE, ROW));
+        assert!(name.contains('\u{0301}') && !name.ends_with("end"), "{lead}");
+        assert!(name.chars().count() < MOST_NAMED, "{} characters", name.chars().count());
+    }
 }
 
 #[gpui_kit::test]

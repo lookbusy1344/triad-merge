@@ -1,5 +1,5 @@
 //! A host application with two buttons, which open windows of triad in its own process:
-//! `cargo run -p triad-embed --example host -- REPOSITORY`.
+//! `cargo run --example host -- REPOSITORY`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -109,7 +109,8 @@ impl Close {
         code: ExitCode,
         cx: &mut App,
     ) -> bool {
-        if raise(child, cx) {
+        // A removed child can still write. The end of the run waits for that.
+        if raise(child.filter(|child| cx.windows().contains(child)), cx) {
             return false;
         }
         self.requested = true;

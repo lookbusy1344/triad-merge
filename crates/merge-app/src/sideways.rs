@@ -203,7 +203,8 @@ impl Sideways {
             }
             _ if self.left == Pixels::ZERO => {
                 let first = Part::first(text, columns);
-                if first.stands_alone(text) { first } else { Part::whole(text) }
+                let enough = first.stands_alone(text);
+                if enough { first } else { Part::whole(text) }
             }
             _ => Part::whole(text),
         }
