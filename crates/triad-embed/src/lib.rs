@@ -36,6 +36,12 @@ use merge_app::{ExitCode, Finish, FormError};
 /// The text buttons of the triad windows: one that finishes or writes, and one for all other
 /// actions.
 pub use merge_app::{default_action as default_button, outlined as button};
+/// The top of a window as in triad: a toolbar with its mark and its buttons, and the title bar
+/// that holds it.
+pub use merge_app::{
+    toolbar::{ToolButton, frame as toolbar, mark_button},
+    window_top,
+};
 use merge_cli::{CliError, Settled};
 pub use merge_config::settings::UiLanguage;
 use merge_config::settings::{self, Loaded, Problem, Settings, SettingsError};

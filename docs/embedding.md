@@ -93,6 +93,17 @@ let panes = triad_embed::diff_view(diff, window, cx);
 
 `triad_embed::button` makes the text button of the triad windows, and `triad_embed::default_button` the one that finishes or writes. A window has at most one default button.
 
+## Use the toolbar of triad
+
+A window of the host can have the title bar and the toolbar of the merge window:
+
+- `ToolButton` is a button with an icon, an optional label, and the action that it runs. `render` gives the button with its tooltip, which shows the keys of the action.
+- `mark_button` makes the mark of the host a button.
+- `toolbar` puts the mark and the groups of buttons on one line.
+- `window_top` puts the toolbar into the title bar. If the host gives a menu bar, as on Linux and Windows, the title bar holds the mark and the menus, and the toolbar is below it.
+
+Open the window with `TitleBar::window_options()` of `gpui-component`. The `toolbar-font-size` setting gives the text size of the labels.
+
 ## Close a window
 
 `triad_embed::close(window, cx)` does what the close button of the window does. A window with unsaved work asks the user first, and can stay open. The callback of the request gives the end. The function gives false for a window that is not from triad, so a host can call it for each window in `cx.windows()`. Do this for `Request::resolve`, which gives no window, because it opens one for each file.

@@ -2,13 +2,13 @@
 //! the global bar.
 
 use gpui_kit::component::menu::AppMenuBar;
-use gpui_kit::component::{GlobalState, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, GlobalState, TitleBar, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Hsla, IntoElement, Menu, ParentElement as _, Pixels,
-    Styled as _, Window, WindowOptions, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, Entity, Hsla, IntoElement, Menu, ParentElement as _, Pixels,
+    Stateful, Styled as _, Window, WindowOptions, prelude::FluentBuilder as _, px,
 };
 
-use crate::{Cancel, ViewTicks, logo, strings, toolbar};
+use crate::{Cancel, ViewTicks, logo, pick_list, strings, toolbar};
 
 pub(crate) const IN_WINDOW: bool = !cfg!(target_os = "macos");
 
@@ -99,22 +99,45 @@ pub(crate) fn render(
     full_screen: bool,
     fill: Hsla,
 ) -> AnyElement {
-    match bar.cloned() {
-        Some(bar) => v_flex()
+    let menus = bar.map(|bar| (toolbar::mark(dark), bar.clone()));
+    top(menus, tools, full_screen, fill, cancel)
+}
+
+/// The top of a window: [`render`] with the mark and the bar of `menus`, and with `close` for
+/// the close button that the title bar draws on Linux.
+fn top(
+    menus: Option<(Stateful<Div>, Entity<AppMenuBar>)>,
+    tools: impl IntoElement,
+    full_screen: bool,
+    fill: Hsla,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    match menus {
+        Some((mark, bar)) => v_flex()
             .w_full()
             .flex_none()
             .child(
                 TitleBar::new()
                     .bg(fill)
-                    .on_close_window(cancel)
-                    .child(h_flex().gap_2().child(toolbar::mark(dark)).child(bar)),
+                    .on_close_window(close)
+                    .child(h_flex().gap_2().child(mark).child(bar)),
             )
             .child(tools)
             .into_any_element(),
-        None => {
-            title_bar(full_screen, fill).on_close_window(cancel).child(tools).into_any_element()
-        }
+        None => title_bar(full_screen, fill).on_close_window(close).child(tools).into_any_element(),
     }
+}
+
+/// The top of a window of another program: the title bar with `tools`, or with the mark and
+/// the bar of `menus` over `tools`. Its close button removes the window.
+pub fn window_top(
+    menus: Option<(Stateful<Div>, Entity<AppMenuBar>)>,
+    tools: impl IntoElement,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let fill = pick_list::shade(cx.theme());
+    top(menus, tools, window.is_fullscreen(), fill, |_, window, _| window.remove_window())
 }
 
 #[cfg(test)]

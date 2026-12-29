@@ -4,8 +4,9 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ObservedElement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Selectable as _, Sizable as _, Theme, h_flex};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, Theme, h_flex};
 use gpui_kit::{
     Action, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement, Pixels, Role, SharedString, Stateful,
@@ -474,21 +475,95 @@ pub(crate) fn tools(groups: &[&[Control]]) -> impl Iterator<Item = Tool> {
     groups.iter().flat_map(|group| group.iter()).flat_map(|&control| control.tools())
 }
 
-/// The mark, as the button that opens the About window. It claims the press: in the title
-/// bar of Windows, a press nothing claims starts the system's window move, which swallows
-/// the release and with it the click.
+/// The mark, as the button that opens the About window.
 pub(crate) fn mark(dark: bool) -> Stateful<Div> {
-    let button = Button::new(MARK_ID)
+    mark_button(MARK_ID, logo::mark(dark), strings::about_title(), crate::about::show)
+}
+
+/// The mark of an application, as a button that runs `open`, with `name` as its tooltip. It
+/// claims the press: in the title bar of Windows, a press nothing claims starts the system's
+/// window move, which swallows the release and with it the click.
+#[must_use]
+pub fn mark_button(
+    id: &'static str,
+    mark: impl IntoElement,
+    name: SharedString,
+    open: impl Fn(&mut App) + 'static,
+) -> Stateful<Div> {
+    let button = Button::new(id)
         .ghost()
         .small()
-        .child(logo::mark(dark))
-        .accessibility_label(strings::about_title())
+        .child(mark)
+        .accessibility_label(name.clone())
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
             cx.stop_propagation();
         })
-        .on_click(|_: &ClickEvent, _, cx| crate::about::show(cx));
-    tooltip::wrap(MARK_ID, button, tooltip::build(strings::about_title()))
+        .on_click(move |_: &ClickEvent, _, cx| open(cx));
+    tooltip::wrap(id, button, tooltip::build(name))
+}
+
+/// A button of a toolbar.
+#[derive(Debug)]
+pub struct ToolButton {
+    pub id: ElementId,
+    pub icon: IconName,
+    /// The accessible name and the tooltip, which also shows the keys of the action.
+    pub name: SharedString,
+    /// The ID and the text of the label beside the icon.
+    pub label: Option<(ElementId, SharedString)>,
+    pub action: Box<dyn Action>,
+    pub is_disabled: bool,
+}
+
+impl ToolButton {
+    /// The button without its tooltip, with a label of `text_size`. A click leaves the focus
+    /// where it was.
+    fn button(self, text_size: Pixels) -> Button {
+        let Self { id, icon, name, label, action, is_disabled } = self;
+        Button::new(id)
+            .ghost()
+            .small()
+            .icon(icon)
+            // A label takes the button's own text size, so the text goes in as a child.
+            .children(
+                label
+                    .map(|(id, text)| div().id(id).test_support().text_size(text_size).child(text)),
+            )
+            .accessibility_label(name)
+            .disabled(is_disabled)
+            .on_click(move |_: &ClickEvent, window, cx| {
+                window.dispatch_action(action.boxed_clone(), cx);
+            })
+    }
+
+    /// The button with its tooltip, which shows the keys that are bound in `context`.
+    #[must_use]
+    pub fn render(self, context: &'static str, text_size: Pixels) -> Stateful<Div> {
+        let tip = tooltip::build_with_action(self.name.clone(), self.action.boxed_clone(), context);
+        tooltip::wrap(self.id.clone(), self.button(text_size), tip)
+    }
+}
+
+/// A toolbar with the accessible name `label`: `mark`, then `groups` of controls.
+#[must_use]
+pub fn frame(
+    label: SharedString,
+    mark: Option<Stateful<Div>>,
+    groups: Vec<Vec<AnyElement>>,
+    theme: &Theme,
+) -> ObservedElement<Stateful<Div>> {
+    h_flex()
+        .id(TOOLBAR_ID)
+        .test_support()
+        .role(Role::Toolbar)
+        .aria_label(label)
+        .w_full()
+        .px_2()
+        .gap_4()
+        .font_family(theme.font_family.clone())
+        .children(mark)
+        .children(groups.into_iter().map(|group| h_flex().gap_1().children(group)))
 }
 
 /// A toolbar of `groups`, labelled `label`, whose tooltips show the keys in `context`, with
@@ -504,21 +579,15 @@ pub(crate) fn bar(
 ) -> impl IntoElement + ParentElement + Styled + use<> {
     // Linux and Windows show the mark in the title bar.
     let mark = (!menu_bar::IN_WINDOW).then(|| mark(theme.is_dark()));
-    h_flex()
-        .id(TOOLBAR_ID)
-        .test_support()
-        .role(Role::Toolbar)
-        .aria_label(label)
-        .w_full()
-        .px_2()
-        .gap_4()
-        .font_family(theme.font_family.clone())
-        .children(mark)
-        .children(groups.iter().map(|group| {
-            h_flex().gap_1().children(group.iter().map(|&control| {
+    let controls = |group: &&[Control]| {
+        group
+            .iter()
+            .map(|&control| {
                 render(control, context, control.shows_label(labels), text_size, pressed)
-            }))
-        }))
+            })
+            .collect()
+    };
+    frame(label, mark, groups.iter().map(controls).collect(), theme)
 }
 
 fn render(
@@ -603,22 +672,17 @@ impl Tool {
     /// The button: its icon, and its label when it has one and is `labelled`. A click leaves
     /// the focus where it was.
     fn button(self, labelled: bool, text_size: Pixels) -> Button {
-        let action = self.action();
-        let name = strings::tool_name(self);
-        Button::new(self.id())
-            .ghost()
-            .small()
-            .icon(self.icon())
-            // A label takes the button's own text size, so the text goes in as a child.
-            .children(
-                strings::tool_label(self)
-                    .filter(|_| labelled)
-                    .map(|text| label(self, text, text_size)),
-            )
-            .accessibility_label(name)
-            .on_click(move |_: &ClickEvent, window, cx| {
-                window.dispatch_action(action.boxed_clone(), cx);
-            })
+        ToolButton {
+            id: self.id(),
+            icon: self.icon(),
+            name: strings::tool_name(self),
+            label: strings::tool_label(self)
+                .filter(|_| labelled)
+                .map(|text| (self.label_id(), text)),
+            action: self.action(),
+            is_disabled: false,
+        }
+        .button(text_size)
     }
 
     /// Whether the button is a toggle, shown pressed while its state is on: a source in the
