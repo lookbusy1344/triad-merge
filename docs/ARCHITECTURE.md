@@ -214,7 +214,7 @@ The jj-native API (`DESIGN.md` part I) is on `JjRepository`, outside the trait:
 - `absorb`: the hunks of the working copy against its parents, each with the ancestor that it goes into, and the moves that the user chose.
 - `split`: the changes of the working copy against its parents, hunks and whole paths, written into new commits under `@` or beside it. In jj it is the routing of `absorb` with no existing commits and no annotation (`DESIGN.md` §I8).
 - `undo`: the undo of the last absorb or split that triad wrote, as `jj undo` writes it. `undo_operation` does the same for an operation by its ID, if it is the last one.
-- `describe`: `describe_commit` gives a commit a new description, and `commit_working_copy` commits `@`, as `jj describe` and `jj commit` do. The caller gives the description that it read. If the commit has a different one now, the call writes nothing. No window of triad uses them. They are for a host.
+- `describe`: `describe_commit` gives a commit a new description, and `commit_working_copy` commits `@`, as `jj describe` and `jj commit` do. `commit_working_copy_to` also moves a bookmark forward to the commit, in the same operation. The caller gives the description that it read. If the commit has a different one now, the call writes nothing. No window of triad uses them. They are for a host.
 
 Each write follows the sequence of jj: snapshot, rewrite in one transaction, rebase descendants, check out a moved working-copy commit.
 

@@ -3,6 +3,8 @@
 
 use jj_lib::commit::Commit;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_store::RefTarget;
+use jj_lib::ref_name::RefName;
 use jj_lib::repo::{MutableRepo, Repo as _};
 use pollster::FutureExt as _;
 use vcs::VcsError;
@@ -19,6 +21,9 @@ pub enum DescribeError {
     /// The commit to commit is not `@`.
     #[error("the working-copy commit changed; nothing is written")]
     WorkingCopyMoved,
+    /// The bookmark has a conflict, or a move to the new commit would go sideways or back.
+    #[error("the bookmark is not on an ancestor of the commit; nothing is written")]
+    BookmarkNotBelow,
 }
 
 /// A description that is written.
@@ -83,13 +88,48 @@ impl JjRepository {
         was: &str,
         text: &str,
     ) -> Result<Described, VcsError> {
+        self.commit_at(id, was, text, None)
+    }
+
+    /// [`JjRepository::commit_working_copy`], and in the same operation move the local bookmark
+    /// `bookmark` forward to the commit. If there is no such bookmark, it is made there.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::commit_working_copy`], and [`VcsError::Backend`] holding
+    /// [`DescribeError::BookmarkNotBelow`] when the bookmark has a conflict or is not on `@` or
+    /// an ancestor of it.
+    pub fn commit_working_copy_to(
+        &mut self,
+        id: &vcs::CommitId,
+        was: &str,
+        text: &str,
+        bookmark: &str,
+    ) -> Result<Described, VcsError> {
+        self.commit_at(id, was, text, Some(RefName::new(bookmark)))
+    }
+
+    fn commit_at(
+        &mut self,
+        id: &vcs::CommitId,
+        was: &str,
+        text: &str,
+        bookmark: Option<&RefName>,
+    ) -> Result<Described, VcsError> {
         let at = self.workspace.clone();
         self.write_description(id, was, |repo, target| {
             if repo.view().get_wc_commit_id(&at) != Some(target.id()) {
                 return Err(backend("committing @")(DescribeError::WorkingCopyMoved));
             }
             let workspaces = repo.view().workspaces_for_wc_commit_id(target.id());
+            if let Some(bookmark) = bookmark {
+                check_below(repo, bookmark, target)?;
+            }
             let commit = write_with(repo, target, stored(text))?;
+            if let Some(bookmark) = bookmark {
+                let to = RefTarget::normal(commit.id().clone());
+                repo.set_local_bookmark_target(bookmark, to);
+            }
             let child = repo
                 .new_commit(vec![commit.id().clone()], commit.tree())
                 .write()
@@ -124,6 +164,24 @@ impl JjRepository {
         let commit = rewrite.latest.unwrap_or_else(|| id.clone());
         let operation = rewrite.written.then(|| self.repo.op_id().hex());
         Ok(Described { commit, operation, stale: rewrite.stale })
+    }
+}
+
+/// Check that a move of `bookmark` to `target` goes forward, or makes the bookmark.
+fn check_below(repo: &MutableRepo, bookmark: &RefName, target: &Commit) -> Result<(), VcsError> {
+    let now = repo.view().get_local_bookmark(bookmark);
+    let is_below = match now.as_normal() {
+        Some(now) => repo
+            .index()
+            .is_ancestor(now, target.id())
+            .block_on()
+            .map_err(backend("reading the index"))?,
+        None => now.is_absent(),
+    };
+    if is_below {
+        Ok(())
+    } else {
+        Err(backend("moving a bookmark")(DescribeError::BookmarkNotBelow))
     }
 }
 

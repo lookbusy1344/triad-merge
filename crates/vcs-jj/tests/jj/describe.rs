@@ -68,6 +68,60 @@ fn a_commit_takes_the_files_on_disk_and_leaves_an_empty_working_copy_commit() {
     }
 }
 
+/// `jj commit` and `jj bookmark set` make two operations. Here an undo reverses both parts.
+#[test]
+fn a_commit_moves_a_bookmark_forward_in_the_same_operation() {
+    let fixture = Fixture::colocated();
+    let base = base(&fixture);
+    fixture.set_bookmark("main", &base);
+    fixture.write("a.txt", b"two\n");
+    let mut repo = open(&fixture);
+    let done = repo
+        .commit_working_copy_to(&at(&fixture), "", "next", "main")
+        .expect("the commit is written");
+    assert_eq!(fixture.bookmark("main").as_deref(), Some(done.commit.as_str()));
+    assert_eq!(fixture.parent_ids(0), [done.commit.as_str()]);
+    let new = open(&fixture)
+        .commit_working_copy_to(&at(&fixture), "", "new", "topic")
+        .expect("the commit is written");
+    assert_eq!(fixture.bookmark("topic").as_deref(), Some(new.commit.as_str()));
+    assert_eq!(fixture.bookmark("main").as_deref(), Some(done.commit.as_str()));
+    let undo = |operation: Option<String>| {
+        open(&fixture).undo_operation(&operation.expect("an operation")).expect("an undo");
+    };
+    undo(new.operation);
+    assert_eq!(fixture.bookmark("topic"), None);
+}
+
+/// The bookmark on `@` itself goes along with it.
+#[test]
+fn a_commit_keeps_the_bookmark_of_the_working_copy_commit() {
+    let fixture = Fixture::new();
+    base(&fixture);
+    fixture.set_bookmark("main", &fixture.working_copy_commit());
+    let done = open(&fixture)
+        .commit_working_copy_to(&at(&fixture), "", "next", "main")
+        .expect("the commit is written");
+    assert_eq!(fixture.bookmark("main").as_deref(), Some(done.commit.as_str()));
+}
+
+#[test]
+fn a_commit_does_not_move_a_bookmark_sideways() {
+    let fixture = Fixture::new();
+    let base = base(&fixture);
+    let side = fixture.commit_on(&[&base], "side\n", &[("b.txt", b"b\n")]);
+    fixture.check_out(&[&base]);
+    fixture.check_out_to_disk();
+    fixture.set_bookmark("main", &side);
+    let old = at(&fixture);
+    let commit = || open(&fixture).commit_working_copy_to(&old, "", "new", "main");
+    assert_eq!(
+        refusal(&fixture, commit),
+        "the bookmark is not on an ancestor of the commit; nothing is written"
+    );
+    assert_eq!(fixture.bookmark("main"), Some(side.commit));
+}
+
 #[test]
 fn git_follows_a_commit() {
     let fixture = Fixture::colocated();
