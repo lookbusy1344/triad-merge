@@ -96,7 +96,7 @@ let panes = triad_embed::diff_view(diff, window, cx);
 
 ## Show an ID as in triad
 
-`triad_embed::id_chip(id, IdKind::Change, cx)` shows a change ID on its chip, and `IdKind::Commit` a commit ID. The host gives the text, which has 8 characters in the windows of triad. The `color-change-id` and `color-commit-id` settings give the colours from `init`.
+`triad_embed::id_chip(id, unique, IdKind::Change, cx)` shows a change ID on its chip, and `IdKind::Commit` a commit ID. The host gives the text, which has 8 characters in the windows of triad. It also gives the number of characters that name the commit alone, which stand out, or `None`. The `color-change-id` and `color-commit-id` settings give the colours from `init`.
 
 ## Use the toolbar of triad
 

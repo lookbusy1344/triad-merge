@@ -21,7 +21,7 @@ fn fills(cx: &mut TestAppContext, text: &str, mode: ThemeMode) -> [Option<Fill>;
         triad_embed::init(options, cx);
         Theme::change(mode, None, cx);
         [IdKind::Change, IdKind::Commit]
-            .map(|kind| id_chip("kxqvmnop", kind, cx).style().background.clone())
+            .map(|kind| id_chip("kxqvmnop", Some(2), kind, cx).style().background.clone())
     })
 }
 

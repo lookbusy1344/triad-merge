@@ -292,10 +292,16 @@ pub(crate) fn id_chip(id: &ShortId, named: Named, cx: &App) -> Div {
     chip_on(id, fill(named, cx), cx)
 }
 
-/// `id`, the short ID of a commit, on its chip, for a view of a host.
+/// `id`, the short ID of a commit, on its chip, for a view of a host. The first `unique`
+/// characters stand out, as those that name the commit alone.
 #[must_use]
-pub fn short_id_chip(id: impl Into<SharedString>, kind: IdKind, cx: &App) -> Div {
-    id_chip(&ShortId::from(id), Named::Revision(kind), cx)
+pub fn short_id_chip(
+    id: impl Into<SharedString>,
+    unique: Option<usize>,
+    kind: IdKind,
+    cx: &App,
+) -> Div {
+    id_chip(&ShortId { unique, ..ShortId::from(id) }, Named::Revision(kind), cx)
 }
 
 /// The background of a chip for what `named` says.
