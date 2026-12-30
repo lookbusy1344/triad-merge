@@ -71,7 +71,7 @@ Each pane of the merge, diff, split and absorb windows has the heading `window::
 - It is 26 px tall (`HEADING_HEIGHT`), with room for an 18 px button. It is taller when the text size makes its line taller.
 - The chip of the role, and the number on a collapsed pane, have a fill of the tone at 18 %. The text has the hue of the tone. Where the tone is less than 4.5:1 on that fill, the text takes the nearest lightness that gives 4.5:1 (`contrast::readable`). This also applies to a colour that a user sets.
 - A 2 px bar in the tone of the pane is at its foot. The bar and the shade go across the window without a break.
-- The column between the two panes of a diff is 28 px wide, for the copy buttons. When neither pane takes a copy, as in split and absorb, it is 8 px wide.
+- The column between the two panes of a diff is 28 px wide, for the copy buttons. When neither pane takes a copy, as in split and absorb, it is only a 1 px `border`.
 
 ## Controls
 

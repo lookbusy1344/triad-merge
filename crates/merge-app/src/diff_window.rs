@@ -108,8 +108,8 @@ pub const DIFF_DEBOUNCE: Duration = Duration::from_millis(100);
 const COPY_BUTTON_WIDTH: Pixels = px(14.);
 /// The copy buttons' column between the panes: one button each way.
 const GUTTER_WIDTH: Pixels = px(28.);
-/// That column between two read-only panes, which have no copy buttons.
-const READ_ONLY_GUTTER_WIDTH: Pixels = px(8.);
+/// The line between two read-only panes, which have no copy buttons.
+const READ_ONLY_GUTTER_WIDTH: Pixels = px(1.);
 /// Changed regions show in one colour on both sides (spec §5).
 const SIDES: [Side; 2] = [Side::Left, Side::Right];
 
@@ -2713,15 +2713,17 @@ impl DiffWindow {
             })
             .collect();
         let this = cx.entity().downgrade();
+        let is_read_only = writable == [false; 2];
         div()
             .id(DIFF_GUTTER_ID)
             .test_support()
             .relative()
-            .w(if writable == [false; 2] { READ_ONLY_GUTTER_WIDTH } else { GUTTER_WIDTH })
+            .w(if is_read_only { READ_ONLY_GUTTER_WIDTH } else { GUTTER_WIDTH })
             .h_full()
             .flex_none()
             .overflow_hidden()
-            .border_x_1()
+            .border_l_1()
+            .when(!is_read_only, gpui_kit::Styled::border_r_1)
             .border_color(border)
             // The headings read as one bar across the panes.
             .child(

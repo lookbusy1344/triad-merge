@@ -800,13 +800,13 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
-    fn the_panes_stand_8_px_apart_as_neither_takes_a_copy(cx: &mut TestAppContext) {
+    fn one_line_is_between_the_panes_as_neither_takes_a_copy(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();
         let started = start(cx, &fixture);
         let [left, right] =
             [Side::Left, Side::Right].map(|side| bounds(cx, started.window, pane_id(side)));
         // STYLE.md § Pane headings.
-        assert_eq!(right.left() - left.right(), gpui_kit::px(8.));
+        assert_eq!(right.left() - left.right(), gpui_kit::px(1.));
     }
 
     /// Whether `@`, `two` and `one` are each marked as where the current hunk goes.
