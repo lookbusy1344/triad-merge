@@ -514,13 +514,15 @@ pub struct ToolButton {
     pub label: Option<(ElementId, SharedString)>,
     pub action: Box<dyn Action>,
     pub is_disabled: bool,
+    /// Whether a toggle is on; none for a button that is not a toggle.
+    pub is_on: Option<bool>,
 }
 
 impl ToolButton {
     /// The button without its tooltip, with a label of `text_size`. A click leaves the focus
     /// where it was.
     fn button(self, text_size: Pixels) -> Button {
-        let Self { id, icon, name, label, action, is_disabled } = self;
+        let Self { id, icon, name, label, action, is_disabled, is_on } = self;
         Button::new(id)
             .ghost()
             .small()
@@ -532,6 +534,7 @@ impl ToolButton {
             )
             .accessibility_label(name)
             .disabled(is_disabled)
+            .when_some(is_on, |button, is_on| button.selected(is_on).toggled(is_on))
             .on_click(move |_: &ClickEvent, window, cx| {
                 window.dispatch_action(action.boxed_clone(), cx);
             })
@@ -681,6 +684,7 @@ impl Tool {
                 .map(|text| (self.label_id(), text)),
             action: self.action(),
             is_disabled: false,
+            is_on: None,
         }
         .button(text_size)
     }

@@ -49,6 +49,7 @@ impl Render for Host {
             label: Some((RELOAD_LABEL.into(), "Reload".into())),
             action: Box::new(Reload),
             is_disabled: false,
+            is_on: Some(self.reloads % 2 == 1),
         };
         let send = ToolButton {
             id: SEND.into(),
@@ -57,6 +58,7 @@ impl Render for Host {
             label: None,
             action: Box::new(Send),
             is_disabled: true,
+            is_on: None,
         };
         let groups = [reload, send]
             .map(|tool| vec![tool.render(CONTEXT, TEXT_SIZE).into_any_element()])
@@ -129,6 +131,23 @@ fn a_tool_button_runs_its_action_unless_it_is_disabled(cx: &mut TestAppContext) 
             assert_eq!(window.find(SEND).disabled(), Some(true));
         })
         .expect("a window");
+}
+
+/// The state of `RELOAD` changes with each click.
+#[gpui_kit::test]
+fn a_tool_button_tells_if_its_toggle_is_on(cx: &mut TestAppContext) {
+    let (window, _) = open(cx, false);
+    let states = |cx: &mut TestAppContext| {
+        window
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                [RELOAD, SEND].map(|id| window.find(id).checked())
+            })
+            .expect("a window")
+    };
+    assert_eq!(states(cx), [Some(false), None]);
+    click(cx, window, &[RELOAD]);
+    assert_eq!(states(cx), [Some(true), None]);
 }
 
 #[gpui_kit::test]

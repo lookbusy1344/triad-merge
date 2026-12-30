@@ -541,5 +541,5 @@ The library for another GPUI application, the host. [embedding.md](embedding.md)
 - `End` gives the outcome, the reports and the problems to the callback of the host.
 - `Options::write_queue` goes through `merge_cli::prepare` into the `Discovery` of the request.
 - `init` calls `merge_app::init_embedded`, and fixes the language and the time offset.
-- `diff_view` decodes the two texts and finds their differences (`RevisionDiff::compare`) off the UI thread. Then `merge_app::diff_view` builds the panes for a panel of the host.
+- `diff_view` decodes the two texts and finds their differences (`RevisionDiff::compare`) off the UI thread. Then `merge_app::diff_view` builds the panes for a panel of the host. `DiffPanes` holds their view, and gives the host the steps between differences and the wrap.
 - `examples/host.rs` is a host with two buttons.

@@ -1,7 +1,9 @@
 //! The panes of a diff, for a panel in a window of the host.
 
-use gpui_kit::{AnyView, App, AppContext as _, Task, Window};
+use gpui_kit::{AnyView, App, AppContext as _, Entity, Task, Window};
 use merge_app::RevisionDiff;
+pub use merge_app::diff_window::DiffStep;
+use merge_app::diff_window::DiffWindow;
 use merge_core::text::{DecodeError, Text};
 
 use crate::{Host, read_settings};
@@ -30,8 +32,37 @@ pub enum DiffError {
     Closed,
 }
 
+/// The panes of one file, and their controls for the buttons and the keys of the host.
+#[derive(Debug, Clone)]
+pub struct DiffPanes(Entity<DiffWindow>);
+
+impl DiffPanes {
+    /// The view, for a panel of the host.
+    #[must_use]
+    pub fn view(&self) -> AnyView {
+        self.0.clone().into()
+    }
+
+    /// Go to a difference and bring it into view. False if there is none in that direction, and
+    /// the panes then stay where they are. The focus stays where it is.
+    pub fn go(&self, step: DiffStep, window: &mut Window, cx: &mut App) -> bool {
+        self.0.update(cx, |panes, cx| panes.go(step, window, cx))
+    }
+
+    /// Whether the panes wrap long lines. None if the file is too long to wrap.
+    #[must_use]
+    pub fn wraps(&self, cx: &App) -> Option<bool> {
+        self.0.read(cx).wraps()
+    }
+
+    /// Start or stop the wrap of long lines. A file that is too long to wrap stays as it is.
+    pub fn set_wrap(&self, wrap: bool, window: &mut Window, cx: &mut App) {
+        self.0.update(cx, |panes, cx| panes.set_wrap(wrap, window, cx));
+    }
+}
+
 /// The panes of `diff` side by side and read-only, without a toolbar or a status bar. The host
-/// puts the view in a panel of `window`, and builds a new one for each file. The text decodes
+/// puts [`DiffPanes::view`] in a panel of `window`, and builds a new one for each file. The text decodes
 /// and the differences are found off the UI thread. A drop of the task stops the work.
 ///
 /// # Errors
@@ -42,7 +73,7 @@ pub fn diff_view(
     diff: FileDiff,
     window: &mut Window,
     cx: &mut App,
-) -> Task<Result<AnyView, DiffError>> {
+) -> Task<Result<DiffPanes, DiffError>> {
     let Some(Host { settings_file, ignored_keys, diff_font_size, .. }) =
         cx.try_global::<Host>().cloned()
     else {
@@ -59,7 +90,7 @@ pub fn diff_view(
     });
     window.spawn(cx, async move |cx| {
         let (diff, settings) = loading.await?;
-        cx.update(|window, cx| merge_app::diff_view(diff, &settings, window, cx))
+        cx.update(|window, cx| DiffPanes(merge_app::diff_view(diff, &settings, window, cx)))
             .map_err(|_| DiffError::Closed)
     })
 }

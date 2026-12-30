@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crate::image_window::{ImagePair, ImageSide};
-use gpui_kit::{AnyView, AnyWindowHandle, App, AppContext as _, Task, px};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Task, px};
 use merge_config::settings::{DiffLayout, Settings as Stored};
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
@@ -35,8 +35,8 @@ use crate::absorb_window::{self, AbsorbStart, Handed};
 use crate::conflict_view::Opened;
 use crate::converge_window::{self, ConvergeStart};
 use crate::diff_window::{
-    Chrome, Compared, ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource,
-    Origin, Resolver,
+    Chrome, Compared, ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, DiffWindow,
+    MergeSource, Origin, Resolver,
 };
 use crate::dir_window::{self, DirStart, Source};
 use crate::evolog_window::{self, EvologStart};
@@ -928,7 +928,7 @@ pub fn diff_view(
     settings: &Stored,
     window: &mut gpui_kit::Window,
     cx: &mut App,
-) -> AnyView {
+) -> Entity<DiffWindow> {
     let ComparedDiff { path, compared } = diff;
     let base = window_settings(settings);
     let settings = DiffSettings {
@@ -945,7 +945,7 @@ pub fn diff_view(
         Some(focused) => focused.focus(window, cx),
         None => window.blur(cx),
     }
-    view.into()
+    view
 }
 
 /// The window settings the settings file gives, without a recovery journal.

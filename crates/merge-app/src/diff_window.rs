@@ -125,7 +125,8 @@ fn on_disk_change() -> [SharedString; 2] {
 
 /// The key contexts of the bindings in [`crate::init`].
 pub(crate) const DIFF_CONTEXT: &str = "TriadDiffWindow";
-pub(crate) const PANE_CONTEXT: &str = "TriadDiffPane";
+/// The key context of each pane, also for the keys of a host.
+pub const PANE_CONTEXT: &str = "TriadDiffPane";
 
 /// The banner's element id.
 pub const BANNER_ID: &str = "banner";
@@ -698,6 +699,15 @@ impl Collapse {
 struct Navigation {
     step: fn(&DiffDocument, RegionIx) -> Option<RegionIx>,
     side: Side,
+}
+
+/// Where a host sends the panes of a diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffStep {
+    First,
+    Previous,
+    Next,
+    Last,
 }
 
 /// What a patch copy holds (spec §6.1).
@@ -1476,6 +1486,43 @@ impl DiffWindow {
         cx.notify();
     }
 
+    /// Whether the panes wrap long lines. None if a side opened past [`SOFT_WRAP_MAX_LINES`],
+    /// because it then never wraps.
+    #[must_use]
+    pub fn wraps(&self) -> Option<bool> {
+        (self.wrap != Wrap::TooLong).then(|| self.wrap.wraps())
+    }
+
+    /// Start or stop soft wrap in both panes.
+    pub fn set_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wraps() == Some(!wrap) {
+            self.toggle_soft_wrap(&ToggleSoftWrap, window, cx);
+        }
+    }
+
+    /// Go to a difference of the panes and tell if there is one. The focus stays where it is.
+    pub fn go(&mut self, step: DiffStep, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let side = self.focused(window, cx).unwrap_or(Side::Left);
+        let doc = self.session.document();
+        let mut changes = (0..doc.regions().len())
+            .map(RegionIx::new)
+            .filter(|region| doc.regions()[region.get()].kind == Kind2::Changed);
+        let found = match step {
+            DiffStep::First => changes.next(),
+            DiffStep::Last => changes.next_back(),
+            DiffStep::Next => next_change(doc, self.current(side, cx)),
+            DiffStep::Previous => previous_change(doc, self.current(side, cx)),
+        };
+        let Some(region) = found else { return false };
+        let focused = window.focused(cx);
+        self.show_change(region, side, window, cx);
+        match focused {
+            Some(focused) => focused.focus(window, cx),
+            None => window.blur(cx),
+        }
+        true
+    }
+
     /// Turn soft wrap in both panes on or off (spec §5, §6.4). Sides that opened past
     /// [`SOFT_WRAP_MAX_LINES`] never wrap.
     fn toggle_soft_wrap(
@@ -1917,13 +1964,24 @@ impl DiffWindow {
                 .is_some_and(|region| region.kind == Kind2::Changed)
                 .then_some(from)
         });
-        match (to, &self.unified) {
-            (Some(region), Some(_)) => self.go_to_unified(region, window, cx),
-            (Some(region), None) => {
-                self.go_to(region, side, window, cx);
-                self.start_flash(region, cx);
-            }
-            (None, _) => {}
+        if let Some(region) = to {
+            self.show_change(region, side, window, cx);
+        }
+    }
+
+    /// Go to `region` in the layout that shows, with the focus in `side`.
+    fn show_change(
+        &mut self,
+        region: RegionIx,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.unified.is_some() {
+            self.go_to_unified(region, window, cx);
+        } else {
+            self.go_to(region, side, window, cx);
+            self.start_flash(region, cx);
         }
     }
 

@@ -25,11 +25,13 @@ use std::sync::Arc;
 
 /// The icons of the windows. A host with its own asset source gives it these for each path that
 /// it does not know.
-pub use diff::{DiffError, FileDiff, diff_view};
+pub use diff::{DiffError, DiffPanes, DiffStep, FileDiff, diff_view};
 /// The `gpui-kit` that the windows use. The host must use the same version.
 pub use gpui_kit;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task};
 pub use merge_app::AppAssets as Assets;
+/// The key context of the panes of a diff, for the keys that the host binds there.
+pub use merge_app::diff_window::PANE_CONTEXT as DIFF_PANE_CONTEXT;
 /// The chip that the triad windows show a change ID or a commit ID on. Its colours are the
 /// `color-change-id` and `color-commit-id` settings.
 pub use merge_app::short_id_chip as id_chip;
@@ -37,6 +39,8 @@ use merge_app::window::Watching;
 /// Open a file, such as the settings file, in the default text editor.
 pub use merge_app::{EditorError, open_in_editor};
 use merge_app::{ExitCode, Finish, FormError};
+/// The actions that the keys of triad run in the panes of a diff. They go to the host.
+pub use merge_app::{NextDifference, PreviousDifference};
 /// The text buttons of the triad windows: one that finishes or writes, and one for all other
 /// actions.
 pub use merge_app::{default_action as default_button, outlined as button};

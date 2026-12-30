@@ -81,15 +81,19 @@ No pane then takes an edit. A conflict in the working copy shows its markers, an
 
 ```rust
 let diff = FileDiff { path, titles: [parent, commit], bytes: [before, after] };
-let panes = triad_embed::diff_view(diff, window, cx);
+let panes = triad_embed::diff_view(diff, window, cx).await?;
+let view = panes.view();
 ```
 
 - The host reads the bytes. `None` is a side where the revision does not have the file.
 - The path names the language of the syntax colours.
 - triad finds the differences off the UI thread, so a large file does not stop the window of the host.
-- The task gives an `AnyView` for this window. Build a new one for each file, and drop the old one.
+- The task gives a `DiffPanes` for this window. Its `view` goes into the panel. Build a new one for each file, and drop the old one.
+- `go` goes to the first, previous, next or last difference. It gives false if there is none, so a host can then open its next file. The panes open at their first difference.
+- In the panes, the keys of triad for the next and the previous difference run `NextDifference` and `PreviousDifference`. The panes do nothing with them, so the host handles them and calls `go`. The host binds its own keys for the panes in `DIFF_PANE_CONTEXT`.
+- `wraps` tells if the panes wrap long lines, and `set_wrap` starts or stops the wrap. The `soft-wrap` setting gives the state at the start. A file of more than 10,000 lines never wraps, and `wraps` then gives `None`.
 - The task gives `DiffError::Decode` for a binary file.
-- The focus stays in the host. The panes take it when the user clicks in them.
+- The focus stays in the host. The panes take it when the user clicks in them, and `go` leaves it where it is.
 - The panes use the settings of triad for the font, the colours and the unchanged regions. `Options::diff_font_size` gives them a text size of their own.
 
 ## Use the buttons of triad
@@ -104,7 +108,7 @@ let panes = triad_embed::diff_view(diff, window, cx);
 
 A window of the host can have the title bar and the toolbar of the merge window:
 
-- `ToolButton` is a button with an icon, an optional label, and the action that it runs. `render` gives the button with its tooltip, which shows the keys of the action.
+- `ToolButton` is a button with an icon, an optional label, and the action that it runs. `is_on` makes it a toggle that shows its state. `render` gives the button with its tooltip, which shows the keys of the action.
 - `mark_button` makes the mark of the host a button.
 - `toolbar` puts the mark and the groups of buttons on one line.
 - `window_top` puts the toolbar into the title bar. If the host gives a menu bar, as on Linux and Windows, the title bar holds the mark and the menus, and the toolbar is below it.
