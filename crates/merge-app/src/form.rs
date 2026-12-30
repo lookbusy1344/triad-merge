@@ -140,9 +140,21 @@ pub(crate) fn load(
     watching: Watching,
     measured: Option<Instant>,
 ) -> Result<Loaded, FormError> {
-    let WindowForm { window, settings: stored, settings_errors: errors, cwd, repo, listing } = form;
-    let base =
-        WindowSettings { cwd: cwd.clone(), watch_output: watching, ..window_settings(&stored) };
+    let WindowForm {
+        window,
+        settings: stored,
+        settings_errors: errors,
+        cwd,
+        repo,
+        listing,
+        journal_dir,
+    } = form;
+    let base = WindowSettings {
+        cwd: cwd.clone(),
+        watch_output: watching,
+        journal_dir,
+        ..window_settings(&stored)
+    };
     let dir = cwd.as_deref();
     match window {
         Window::Merge(merge) => load_merge(merge, repo, base, errors, measured),
@@ -936,10 +948,10 @@ pub fn diff_view(
     view.into()
 }
 
-/// The window settings the settings file gives, with the platform's journal directory.
+/// The window settings the settings file gives, without a recovery journal.
 fn window_settings(stored: &Stored) -> WindowSettings {
     WindowSettings {
-        journal_dir: merge_session::journal_dir(),
+        journal_dir: None,
         typography: Typography {
             font: stored.font.clone().map(Into::into),
             size: px(stored.font_size),
@@ -1230,7 +1242,6 @@ mod tests {
         assert_eq!(settings.options.marker_style, merge_core::document::MarkerStyle::Merge);
         assert_eq!(settings.options.marker_length, MergeOptions::default().marker_length);
         assert_eq!(settings.window_size, gpui_kit::size(px(1600.), px(1000.)));
-        assert_eq!(settings.journal_dir, merge_session::journal_dir());
     }
 
     /// `diff LEFT RIGHT` on the files `left` and `right` written in `dir`, with `title`.

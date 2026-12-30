@@ -16,6 +16,7 @@ fn fills(cx: &mut TestAppContext, text: &str, mode: ThemeMode) -> [Option<Fill>;
             host_keys: &[],
             language: None,
             time_offset: LocalOffset::UTC,
+            journal_dir: None,
             watch_files: false,
         };
         triad_embed::init(options, cx);

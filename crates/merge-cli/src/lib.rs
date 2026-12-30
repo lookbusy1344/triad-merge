@@ -272,6 +272,7 @@ fn window_form(
             cwd,
             repo,
             listing,
+            journal_dir: merge_session::journal_dir(),
         })),
         Ok(None) => Outcome::Exit(ExitCode::Resolved),
         Err(error) => {
@@ -395,6 +396,7 @@ pub fn prepare(
             cwd,
             repo,
             listing,
+            journal_dir: merge_session::journal_dir(),
         })),
         None => Settled::Nothing(String::from_utf8_lossy(&stdout).trim_end().to_owned()),
     })
@@ -1527,13 +1529,15 @@ mod tests {
         let Outcome::Window(form) = outcome else {
             panic!("an open dialog, got {outcome:?}");
         };
-        let WindowForm { window, settings, settings_errors, cwd, repo, listing } = *form;
+        let WindowForm { window, settings, settings_errors, cwd, repo, listing, journal_dir } =
+            *form;
         assert_eq!(window, Window::OpenDialog);
         assert_eq!(settings, Settings::default());
         assert_eq!(settings_errors, Vec::<String>::new());
         assert_eq!(cwd, std::env::current_dir().ok());
         assert_eq!(repo.found(), RunRepository::none().found());
         assert!(listing.is_none(), "the open dialog lists nothing");
+        assert_eq!(journal_dir, merge_session::journal_dir());
     }
 
     /// The stderr line for an output whose directory `dir` is missing.

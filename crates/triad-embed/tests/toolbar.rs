@@ -82,6 +82,7 @@ fn open(cx: &mut TestAppContext, has_menus: bool) -> (AnyWindowHandle, Entity<Ho
             host_keys: &[],
             language: None,
             time_offset: LocalOffset::UTC,
+            journal_dir: None,
             watch_files: false,
         };
         triad_embed::init(options, cx);

@@ -39,6 +39,7 @@ fn init(cx: &mut TestAppContext) {
         host_keys: &[],
         language: None,
         time_offset: LocalOffset::UTC,
+        journal_dir: None,
         watch_files: false,
     };
     cx.update(|cx| triad_embed::init(options, cx));

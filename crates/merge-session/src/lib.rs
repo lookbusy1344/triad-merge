@@ -105,6 +105,8 @@ pub struct WindowForm {
     /// The listing a jj-native form made before its window opened, which the window shows
     /// first; none for the other forms.
     pub listing: Option<jj_native::Listing>,
+    /// The directory of the recovery journals; none for no journal.
+    pub journal_dir: Option<PathBuf>,
 }
 
 /// Why a session step failed.

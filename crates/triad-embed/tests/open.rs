@@ -7,17 +7,19 @@ use std::rc::Rc;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, TestAppContext, Window};
 use merge_app::settings_banner::BANNER_ID;
+use merge_app::window::JOURNAL_DEBOUNCE;
 use merge_core::diff2::Side;
 use tempfile::TempDir;
 use triad_embed::{End, LocalOffset, OpenError, Options, Outcome, Request, gpui_kit};
 
-/// The options of a test: the default settings, and no watch of files.
+/// The options of a test: the default settings, no recovery journal, and no watch of files.
 fn options() -> Options {
     Options {
         settings_file: None,
         host_keys: &[],
         language: None,
         time_offset: LocalOffset::UTC,
+        journal_dir: None,
         watch_files: false,
     }
 }
@@ -121,6 +123,39 @@ fn a_window_reports_no_key_of_the_host(cx: &mut TestAppContext) {
     let reported = format!("{}:3: unknown setting `color-trnk`", file.display());
     assert!(banner.ends_with(&reported), "{banner}");
     assert!(!banner.contains("color-trunk"), "{banner}");
+}
+
+/// The names of the recovery journals in `dir`.
+fn journals(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .expect("the directory lists")
+        .map(|entry| entry.expect("an entry"))
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "jsonl"))
+        .map(|entry| entry.file_name())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_merge_keeps_its_recovery_journal_in_the_directory_of_the_options(cx: &mut TestAppContext) {
+    let (dir, kept) = (files(), tempfile::tempdir().expect("a temporary directory"));
+    let options = Options { journal_dir: Some(kept.path().to_owned()), ..options() };
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        triad_embed::init(options, cx);
+    });
+    let (opened, _) = open(cx, merge(dir.path()));
+    let window = window(opened);
+    window
+        .update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            window.input("x", cx);
+        })
+        .expect("the window is open");
+    cx.executor().advance_clock(JOURNAL_DEBOUNCE);
+    cx.run_until_parked();
+    remove(cx, window);
+    cx.run_until_parked();
+    assert_eq!(journals(kept.path()).len(), 1, "the unsaved work stays in the journal");
 }
 
 #[gpui_kit::test]

@@ -33,6 +33,7 @@ fn form(window: Window, dir: &Path) -> WindowForm {
         cwd: Some(dir.to_owned()),
         repo: RunRepository::none(),
         listing: None,
+        journal_dir: None,
     }
 }
 
