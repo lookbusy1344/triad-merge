@@ -442,6 +442,8 @@ enum View {
     Released,
 }
 
+/// The tests with the longest rounds have one test for each view: on Windows CI, both views
+/// together come near the time limit of a test.
 const VIEWS: [View; 2] = [View::Held, View::Released];
 
 /// Open `request`, edit it with `edit`, start a write with `save`, and remove the window after
@@ -524,31 +526,34 @@ fn a_diff_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui_kit::test(iterations = 10)]
-fn a_merge_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
+/// Remove a merge window after each step of its save.
+fn remove_merge_during_save(cx: &mut TestAppContext, view: View) {
     host(cx);
-    for view in VIEWS {
-        for steps in 0.. {
-            let dir = files();
-            let output = dir.path().join("output");
-            let written = move || std::fs::read_to_string(&output).ok();
-            let (end, [in_callback, last], saving) = remove_during_save(
-                cx,
-                view,
-                merge(dir.path()),
-                |_, _| {},
-                press_save,
-                steps,
-                written,
-            );
-            assert_eq!(end.outcome, Outcome::Cancelled);
-            assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
-            assert_eq!(last.as_deref(), Some("A\nb\nC\n"), "{view:?}, after {steps} steps");
-            if !saving {
-                break;
-            }
+    for steps in 0.. {
+        let dir = files();
+        let output = dir.path().join("output");
+        let written = move || std::fs::read_to_string(&output).ok();
+        let (end, [in_callback, last], saving) =
+            remove_during_save(cx, view, merge(dir.path()), |_, _| {}, press_save, steps, written);
+        assert_eq!(end.outcome, Outcome::Cancelled);
+        assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+        assert_eq!(last.as_deref(), Some("A\nb\nC\n"), "{view:?}, after {steps} steps");
+        if !saving {
+            break;
         }
     }
+}
+
+#[gpui_kit::test(iterations = 10)]
+fn a_merge_removed_during_a_save_ends_after_the_write_while_its_view_is_held(
+    cx: &mut TestAppContext,
+) {
+    remove_merge_during_save(cx, View::Held);
+}
+
+#[gpui_kit::test(iterations = 10)]
+fn a_merge_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
+    remove_merge_during_save(cx, View::Released);
 }
 
 #[gpui_kit::test(iterations = 10)]
@@ -890,48 +895,58 @@ mod jj_repo {
         }
     }
 
-    #[gpui_kit::test(iterations = 3)]
-    fn a_refresh_that_waits_in_a_removed_list_does_not_run_after_the_end(cx: &mut TestAppContext) {
+    /// Remove a list after each step of a refresh, while a second refresh waits.
+    fn remove_list_during_refresh(cx: &mut TestAppContext, view: View) {
         host(cx);
-        for view in VIEWS {
-            for steps in 0.. {
-                let fixture = Rc::new(edited());
-                let request = Request::changes(fixture.root().as_std_path(), None);
-                let read = Rc::clone(&fixture);
-                let file = Rc::new(Cell::new(None));
-                let opened = Rc::clone(&file);
-                let open_file = move |cx: &mut TestAppContext, list: AnyWindowHandle| {
-                    press(cx, list, "down");
-                    opened.set(Some(enter(cx, list)));
-                };
-                // The close of the file asks for a second list, which waits for the first.
-                let refresh_twice = move |window: &mut Window, cx: &mut App| {
-                    window.click(merge_app::dir_window::REFRESH_ID, cx);
-                    let file = file.get().expect("the file is open");
-                    assert!(triad_embed::close(file, cx));
-                };
-                // The callback changes a file, which a later list would record in an operation.
-                let change_and_count = move || {
-                    let count = read.operation_count();
-                    read.write("a.txt", b"from the host\n");
-                    count
-                };
-                let (end, [in_callback, last], working) = remove_during_save(
-                    cx,
-                    view,
-                    request,
-                    open_file,
-                    refresh_twice,
-                    steps,
-                    change_and_count,
-                );
-                assert_eq!(end.outcome, Outcome::Cancelled);
-                assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
-                if !working {
-                    break;
-                }
+        for steps in 0.. {
+            let fixture = Rc::new(edited());
+            let request = Request::changes(fixture.root().as_std_path(), None);
+            let read = Rc::clone(&fixture);
+            let file = Rc::new(Cell::new(None));
+            let opened = Rc::clone(&file);
+            let open_file = move |cx: &mut TestAppContext, list: AnyWindowHandle| {
+                press(cx, list, "down");
+                opened.set(Some(enter(cx, list)));
+            };
+            // The close of the file asks for a second list, which waits for the first.
+            let refresh_twice = move |window: &mut Window, cx: &mut App| {
+                window.click(merge_app::dir_window::REFRESH_ID, cx);
+                let file = file.get().expect("the file is open");
+                assert!(triad_embed::close(file, cx));
+            };
+            // The callback changes a file, which a later list would record in an operation.
+            let change_and_count = move || {
+                let count = read.operation_count();
+                read.write("a.txt", b"from the host\n");
+                count
+            };
+            let (end, [in_callback, last], working) = remove_during_save(
+                cx,
+                view,
+                request,
+                open_file,
+                refresh_twice,
+                steps,
+                change_and_count,
+            );
+            assert_eq!(end.outcome, Outcome::Cancelled);
+            assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+            if !working {
+                break;
             }
         }
+    }
+
+    #[gpui_kit::test(iterations = 3)]
+    fn a_refresh_that_waits_in_a_removed_list_does_not_run_while_its_view_is_held(
+        cx: &mut TestAppContext,
+    ) {
+        remove_list_during_refresh(cx, View::Held);
+    }
+
+    #[gpui_kit::test(iterations = 3)]
+    fn a_refresh_that_waits_in_a_removed_list_does_not_run_after_the_end(cx: &mut TestAppContext) {
+        remove_list_during_refresh(cx, View::Released);
     }
 
     #[gpui_kit::test(iterations = 5)]
@@ -991,31 +1006,41 @@ mod jj_repo {
         press(cx, window, "secondary-1");
     }
 
-    #[gpui_kit::test(iterations = 3)]
-    fn a_save_into_a_commit_continues_after_the_removal_of_its_window(cx: &mut TestAppContext) {
+    /// Remove a merge window after each step of its save into a commit.
+    fn remove_during_save_into_commit(cx: &mut TestAppContext, view: View) {
         host(cx);
-        for view in VIEWS {
-            for steps in 0.. {
-                let fixture = Rc::new(Fixture::new());
-                let merge = conflicted_commit(&fixture);
-                // The child keeps its conflict, so the save does not ask (spec §7.5.1).
-                let other = fixture.commit_on(&[], "other", &[(CONFLICTED, b"other\n")]);
-                let child = fixture.commit_merged(&[&merge, &other], "child", &[]);
-                fixture.check_out(&[&child]);
-                fixture.check_out_to_disk();
-                let request = resolve_in(&fixture, &merge);
-                let read = Rc::clone(&fixture);
-                let held = move || read.held_in(&read.latest(&merge), CONFLICTED);
-                let (end, [in_callback, last], saving) =
-                    remove_during_save(cx, view, request, pick_left, press_save, steps, held);
-                assert_eq!(end.outcome, Outcome::Cancelled);
-                assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
-                assert_eq!(last, Held::File(b"left\n".to_vec()), "{view:?}, after {steps} steps");
-                if !saving {
-                    break;
-                }
+        for steps in 0.. {
+            let fixture = Rc::new(Fixture::new());
+            let merge = conflicted_commit(&fixture);
+            // The child keeps its conflict, so the save does not ask (spec §7.5.1).
+            let other = fixture.commit_on(&[], "other", &[(CONFLICTED, b"other\n")]);
+            let child = fixture.commit_merged(&[&merge, &other], "child", &[]);
+            fixture.check_out(&[&child]);
+            fixture.check_out_to_disk();
+            let request = resolve_in(&fixture, &merge);
+            let read = Rc::clone(&fixture);
+            let held = move || read.held_in(&read.latest(&merge), CONFLICTED);
+            let (end, [in_callback, last], saving) =
+                remove_during_save(cx, view, request, pick_left, press_save, steps, held);
+            assert_eq!(end.outcome, Outcome::Cancelled);
+            assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+            assert_eq!(last, Held::File(b"left\n".to_vec()), "{view:?}, after {steps} steps");
+            if !saving {
+                break;
             }
         }
+    }
+
+    #[gpui_kit::test(iterations = 3)]
+    fn a_save_into_a_commit_continues_after_the_removal_while_its_view_is_held(
+        cx: &mut TestAppContext,
+    ) {
+        remove_during_save_into_commit(cx, View::Held);
+    }
+
+    #[gpui_kit::test(iterations = 3)]
+    fn a_save_into_a_commit_continues_after_the_removal_of_its_window(cx: &mut TestAppContext) {
+        remove_during_save_into_commit(cx, View::Released);
     }
 
     /// The question before the write (spec §7.5.1) has no window to show in.
