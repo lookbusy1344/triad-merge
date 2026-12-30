@@ -37,8 +37,9 @@ mod stack;
 use camino::{Utf8Path, Utf8PathBuf};
 use vcs::testing::Entry;
 use vcs::{Parent, RepoKind, Repository, RevSpec, TermContent, VcsError};
+use vcs_jj::config::ConfigEnv;
 use vcs_jj::testing::{Committed, DEFAULT_STORE, Fixture, Store};
-use vcs_jj::{JjError, JjRepository};
+use vcs_jj::{Access, JjRepository};
 
 /// jj's root commit: all-zero commit ID, all-`z` change ID.
 const ROOT_COMMIT: &str = "00000000";
@@ -479,30 +480,70 @@ fn a_forgotten_workspace_has_no_working_copy() {
     }
 }
 
+/// What jj calls the operation that merges concurrent ones.
+const MERGE_OF_OPERATIONS: &str = "reconcile divergent operations";
+
+/// The user, the host and the commit identity of the jj config.
+fn access() -> Access {
+    let environment = [
+        ("JJ_USER", "Merge User"),
+        ("JJ_EMAIL", "merge@example.com"),
+        ("JJ_OP_USERNAME", "merger"),
+        ("JJ_OP_HOSTNAME", "merge-host"),
+    ];
+    let environment = environment.map(|(name, value)| (name.to_owned(), value.to_owned())).into();
+    Access { config: Some(ConfigEnv { environment, ..ConfigEnv::default() }), ..Access::default() }
+}
+
+/// One operation gives `base` a new description, and the other adds `child` on the old `base`.
 #[test]
-fn concurrent_operations_are_refused_and_left_alone() {
-    const HEADS: usize = 2;
-    for (fixture, store) in [(Fixture::colocated(), "colocated"), (Fixture::internal(), "internal")]
-    {
-        fixture.commit("one", &[("a.txt", b"a\n")]);
-        fixture.diverge_operations();
-        let before = fixture.op_heads();
-        assert_eq!(before.len(), HEADS, "{store}: the fixture diverged");
-        match JjRepository::discover(fixture.root()) {
-            Err(VcsError::Backend { context, source }) => {
-                assert_eq!(context, "loading the head operation", "{store}");
-                match source.downcast_ref::<JjError>() {
-                    Some(JjError::ConcurrentOperations(heads)) => {
-                        assert_eq!(*heads, HEADS, "{store}");
-                    }
-                    other => panic!("{store}: expected ConcurrentOperations, got {other:?}"),
-                }
-            }
-            Err(other) => panic!("{store}: expected ConcurrentOperations, got {other}"),
-            Ok(_) => panic!("{store}: expected ConcurrentOperations, the repository opened"),
-        }
-        assert_eq!(fixture.op_heads(), before, "{store}: discovery wrote no operation");
+fn concurrent_operations_merge_as_a_jj_command_merges_them() {
+    for fixture in [Fixture::colocated(), Fixture::internal()] {
+        let store = fixture.store();
+        let base = fixture.commit("base", &[("a.txt", b"a\n")]);
+        fixture.diverge_over(&base);
+        let mut before = fixture.op_heads();
+        assert_eq!(before.len(), 2, "{store:?}: the fixture diverged");
+
+        JjRepository::discover_with(fixture.root(), access()).expect("the repository opens");
+
+        let head = fixture.op_heads();
+        assert_eq!(head.len(), 1, "{store:?}");
+        let merged = fixture.last_operation();
+        assert_eq!(merged.description, MERGE_OF_OPERATIONS, "{store:?}");
+        assert_eq!(merged.user, "merger@merge-host", "{store:?}");
+        before.sort_unstable();
+        assert_eq!(merged.parents, before, "{store:?}");
+
+        let commits = fixture.visible_commits();
+        let named = |name: &str| {
+            let mut found = commits.iter().filter(|commit| commit.description == name);
+            (found.next().expect("the commit is visible"), found.count())
+        };
+        let ((described, 0), (child, 0)) = (named("described"), named("child")) else {
+            panic!("{store:?}: a commit is divergent: {commits:?}");
+        };
+        assert_eq!(child.parents, [described.commit.commit.as_str()], "{store:?}");
+        assert!(commits.iter().all(|commit| commit.description != "base"), "{store:?}");
+        assert_eq!(fixture.committer(&child.commit), "merge@example.com", "{store:?}");
+
+        JjRepository::discover_with(fixture.root(), access()).expect("the repository opens");
+        assert_eq!(fixture.op_heads(), head, "{store:?}: a second open writes nothing");
     }
+}
+
+#[test]
+fn a_refresh_merges_the_operations_since_the_open() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("base", &[("a.txt", b"a\n")]);
+    let mut repo =
+        JjRepository::discover_with(fixture.root(), access()).expect("the repository opens");
+    fixture.diverge_over(&base);
+    repo.refresh().expect("the repository reads again");
+    assert_eq!(fixture.op_heads().len(), 1);
+    assert_eq!(fixture.last_operation().user, "merger@merge-host");
+    let child = repo.commits(r#"description(substring:"child")"#).expect("the child is visible");
+    assert_eq!(child.len(), 1);
 }
 
 /// A working copy that merges two parents whose `a.txt` conflict.

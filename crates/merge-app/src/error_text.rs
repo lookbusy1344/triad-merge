@@ -303,9 +303,6 @@ impl Namer {
 
     fn jj(&self, error: &JjError) -> String {
         match error {
-            JjError::ConcurrentOperations(count) => {
-                self.say("err-concurrent-operations", &[("count", (*count).into())])
-            }
             JjError::NotAFileConflict(path) => self.about("err-not-a-file-conflict", path.as_str()),
             JjError::NotInSolution(path) => self.about("err-not-in-solution", path.as_str()),
             JjError::UnknownOperation { op, reason } => {
@@ -746,7 +743,6 @@ mod tests {
             Box::new(VcsError::ShallowHistory { path: "a.txt".into(), commit: "abc1234".into() }),
             Box::new(VcsError::BadConfig { key: "merge.conflictStyle", value: "Merge".to_owned() }),
             Box::new(SplitError::NoChange { change: 4, count: 3 }),
-            Box::new(JjError::ConcurrentOperations(2)),
             Box::new(JjError::ChangedDuringWrite),
             Box::new(JjError::SeveralDivergent(vec!["kxyz".into(), "mnop".into()])),
             Box::new(JjError::CrossedChanges("kxyz".into())),

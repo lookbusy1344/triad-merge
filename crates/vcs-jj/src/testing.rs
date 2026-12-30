@@ -143,6 +143,16 @@ pub struct Op {
     pub is_snapshot: bool,
 }
 
+/// The last operation, as [`Fixture::last_operation`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastOperation {
+    pub description: String,
+    /// `user@host`.
+    pub user: String,
+    /// The full IDs of its parents, sorted.
+    pub parents: Vec<String>,
+}
+
 /// Where the fixture keeps its commits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Store {
@@ -987,21 +997,51 @@ impl Fixture {
         tx.commit(description).block_on().expect("the operation");
     }
 
-    /// Commit two operations on the same parent operation, as two jj processes running at
-    /// once do, leaving two operation heads.
-    pub fn diverge_operations(&self) {
+    /// Commit two operations on the same parent operation, as two jj processes that run at the
+    /// same time do. One gives `base` the description `described`. The other adds the commit
+    /// `child` on `base`. The repository then has two operation heads, until a load merges them.
+    pub fn diverge_over(&self, base: &Committed) {
         let repo = self.repo();
-        for message in ["concurrent one", "concurrent two"] {
-            let mut tx = repo.start_transaction();
-            let root = repo.store().root_commit_id().clone();
-            tx.repo_mut()
-                .new_commit(vec![root], repo.store().empty_merged_tree())
-                .set_description(message)
-                .write()
-                .block_on()
-                .expect("a commit");
-            tx.commit(message).block_on().expect("the operation");
+        let held = repo.store().get_commit(&base.id).expect("the commit");
+        let mut tx = repo.start_transaction();
+        tx.repo_mut()
+            .rewrite_commit(&held)
+            .block_on()
+            .set_description("described")
+            .write()
+            .block_on()
+            .expect("the commit is described");
+        tx.repo_mut().rebase_descendants().block_on().expect("the descendants are rebased");
+        tx.commit("describe").block_on().expect("the operation");
+        let mut tx = repo.start_transaction();
+        tx.repo_mut()
+            .new_commit(vec![base.id.clone()], held.tree())
+            .set_description("child")
+            .write()
+            .block_on()
+            .expect("a commit");
+        tx.commit("add a child").block_on().expect("the operation");
+    }
+
+    /// The last operation of a repository with one operation head.
+    #[must_use]
+    pub fn last_operation(&self) -> LastOperation {
+        let repo = self.repo();
+        let metadata = repo.operation().metadata();
+        let mut parents: Vec<_> = repo.operation().parent_ids().iter().map(ObjectId::hex).collect();
+        parents.sort_unstable();
+        LastOperation {
+            description: metadata.description.clone(),
+            user: format!("{}@{}", metadata.username, metadata.hostname),
+            parents,
         }
+    }
+
+    /// The email of the committer of `commit`.
+    #[must_use]
+    pub fn committer(&self, commit: &Committed) -> String {
+        let commit = self.repo().store().get_commit(&commit.id).expect("the commit");
+        commit.committer().email.clone()
     }
 
     /// Remove this workspace from the repository's view, as `jj workspace forget` run from

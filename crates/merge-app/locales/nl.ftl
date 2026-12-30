@@ -701,7 +701,6 @@ err-immutable = commit { $rev } is onveranderlijk
 err-not-conflicted-at = { $path } heeft geen conflicten bij { $rev }
 err-bad-config = { $key } heeft de onbekende waarde { $value }
 err-backend = { $context }: { $detail }
-err-concurrent-operations = de repository heeft { $count } gelijktijdige bewerkingen; elk jj-commando brengt ze samen
 err-not-a-file-conflict = { $path } is geen conflict van bestanden
 err-not-in-solution = { $path } is geen bestand in de samengevoegde commit
 err-crossed-changes = een kopie van { $change } stamt af van een andere divergente wijziging, en andersom; voeg er één apart samen met -r 'change_id(CHANGE)'

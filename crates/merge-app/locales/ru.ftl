@@ -730,7 +730,6 @@ err-immutable = коммит { $rev } неизменяем
 err-not-conflicted-at = в { $path } нет конфликтов в { $rev }
 err-bad-config = у { $key } неизвестное значение { $value }
 err-backend = { $context }: { $detail }
-err-concurrent-operations = в репозитории есть параллельные операции ({ $count }); любая команда jj их согласует
 err-not-a-file-conflict = { $path } — не конфликт файлов
 err-not-in-solution = { $path } — не файл в объединённом коммите
 err-crossed-changes = копия { $change } происходит от другого расходящегося изменения, и наоборот; сведите одно отдельно с помощью -r 'change_id(CHANGE)'

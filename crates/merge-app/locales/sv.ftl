@@ -709,7 +709,6 @@ err-immutable = commit { $rev } är oföränderlig
 err-not-conflicted-at = { $path } har inga konflikter vid { $rev }
 err-bad-config = { $key } har det okända värdet { $value }
 err-backend = { $context }: { $detail }
-err-concurrent-operations = förrådet har { $count } samtidiga operationer; varje jj-kommando förenar dem
 err-not-a-file-conflict = { $path } är ingen konflikt mellan filer
 err-not-in-solution = { $path } är ingen fil i den sammanslagna commiten
 err-crossed-changes = en kopia av { $change } härstammar från en annan divergerande ändring, och tvärtom; sammanför en för sig med -r 'change_id(CHANGE)'

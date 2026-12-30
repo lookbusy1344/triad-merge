@@ -1,6 +1,6 @@
 //! `Repository` for jj, through jj-lib. It reads at the head operation, and writes only the
 //! working-copy snapshots of `resolve` (spec §7.4). The jj-native API also rewrites commits
-//! (spec §7.5). Concurrent operations are refused, not reconciled.
+//! (spec §7.5). Concurrent operations merge as each jj command merges them.
 
 mod absorb;
 pub mod config;
@@ -65,8 +65,9 @@ use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_store::OperationId;
 use jj_lib::ref_name::WorkspaceNameBuf;
-use jj_lib::repo::{ReadonlyRepo, Repo as _};
+use jj_lib::repo::{ReadonlyRepo, Repo as _, RepoLoader};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::revset::{
     self, ResolvedRevsetExpression, RevsetAliasesMap, RevsetDiagnostics, RevsetExtensions,
@@ -114,8 +115,6 @@ const SECONDS_PER_MINUTE: i32 = 60;
 /// Why jj-lib's view of a repository is unusable.
 #[derive(Debug, thiserror::Error)]
 pub enum JjError {
-    #[error("the repository has {0} concurrent operations; any jj command reconciles them")]
-    ConcurrentOperations(usize),
     /// A conflict with a symlink, submodule or directory among its terms.
     #[error("{0} is not a conflict of files")]
     NotAFileConflict(camino::Utf8PathBuf),
@@ -191,8 +190,8 @@ pub enum JjError {
     /// write could change commits the preview did not name.
     #[error("the repository changed since the preview at operation {0}; nothing is written")]
     ChangedSincePreview(String),
-    /// Another program wrote an operation after the write read the repository. A write now
-    /// would leave two operation heads.
+    /// Another program wrote an operation after the write read the repository. The write could
+    /// change commits that the user did not see.
     #[error("the repository changed during the write; nothing is written; try again")]
     ChangedDuringWrite,
     /// An update of a stale working copy that holds edits made since it went stale: jj's
@@ -220,15 +219,48 @@ pub(crate) struct Revsets {
     pub short_prefixes: String,
 }
 
+/// How a caller reads and writes a repository.
+#[derive(Debug, Clone, Default)]
+pub struct Access {
+    /// Where the user's jj config lives; the process's when unset.
+    pub config: Option<config::ConfigEnv>,
+    /// The most bytes a file read from the store may hold.
+    pub limit: ByteLimit,
+}
+
+impl Access {
+    /// Load the workspace at `root` with the user's jj config.
+    fn load(&self, root: &Utf8Path) -> Result<config::JjConfig, VcsError> {
+        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+        config::load(&env, root.as_std_path()).map_err(backend("reading jj's config"))
+    }
+
+    /// The repository of `workspace`, which has jj's default settings, at its head operation.
+    /// Several heads merge with the user's jj config.
+    fn head_repo(
+        &self,
+        workspace: &Workspace,
+        root: &Utf8Path,
+    ) -> Result<Arc<ReadonlyRepo>, VcsError> {
+        let loader = workspace.repo_loader();
+        let head = match <[OperationId; 1]>::try_from(op_heads(loader)?) {
+            Ok([head]) => head,
+            Err(_) => head_repo(&self.load(root)?.workspace)?.op_id().clone(),
+        };
+        let operation = loader
+            .load_operation(&head)
+            .block_on()
+            .map_err(backend("loading the head operation"))?;
+        loader.load_at(&operation).block_on().map_err(backend("loading the repository"))
+    }
+}
+
 /// A jj workspace, read through jj-lib at its head operation.
 pub struct JjRepository {
     repo: Arc<ReadonlyRepo>,
     workspace: WorkspaceNameBuf,
     root: Utf8PathBuf,
-    /// Where the user's jj config lives, for the snapshots; the process's when unset.
-    config: Option<config::ConfigEnv>,
-    /// The most bytes a file read from the store may hold.
-    limit: ByteLimit,
+    access: Access,
     /// Where ID prefixes are looked up first in `repo` ([`JjRepository::prefixes`]).
     prefixes: OnceLock<IdPrefixContext>,
 }
@@ -237,22 +269,24 @@ fn backend<E: Error + Send + Sync + 'static>(context: &'static str) -> impl FnOn
     move |error| VcsError::Backend { context, source: Box::new(error) }
 }
 
-/// The repository at the workspace's single head operation.
-fn head_repo(workspace: &Workspace) -> Result<Arc<ReadonlyRepo>, VcsError> {
-    let loader = workspace.repo_loader();
-    let heads = loader
+/// The operation heads of the repository.
+fn op_heads(loader: &RepoLoader) -> Result<Vec<OperationId>, VcsError> {
+    loader
         .op_heads_store()
         .get_op_heads()
         .block_on()
-        .map_err(backend("reading the operation heads"))?;
-    let [head] = heads.as_slice() else {
-        return Err(backend("loading the head operation")(JjError::ConcurrentOperations(
-            heads.len(),
-        )));
-    };
-    let operation =
-        loader.load_operation(head).block_on().map_err(backend("loading the head operation"))?;
-    loader.load_at(&operation).block_on().map_err(backend("loading the repository"))
+        .map_err(backend("reading the operation heads"))
+}
+
+/// The repository at the workspace's head operation. Several heads merge first into a new
+/// operation, as each jj command merges them. The merge can write commits, so `workspace`
+/// must have the user's jj config.
+fn head_repo(workspace: &Workspace) -> Result<Arc<ReadonlyRepo>, VcsError> {
+    workspace
+        .repo_loader()
+        .load_at_head(Some(workspace.workspace_name()))
+        .block_on()
+        .map_err(backend("loading the head operation"))
 }
 
 /// The workspace at `root`, with jj's default settings and factories.
@@ -279,16 +313,24 @@ impl JjRepository {
     }
 
     /// The workspace holding `start`, searching up from it. The repository is read at its
-    /// single head operation.
+    /// head operation. Several head operations first merge into one, as in each jj command.
     ///
     /// # Errors
     ///
     /// [`VcsError::NotARepository`] when no ancestor is a jj workspace,
     /// [`VcsError::NotUtf8`] when the workspace root is not UTF-8, [`VcsError::NoWorkingCopy`]
     /// when the workspace has no working-copy commit, and [`VcsError::Backend`] when jj-lib
-    /// cannot load it, holding [`JjError::ConcurrentOperations`] when there is more than one
-    /// head operation.
+    /// cannot load it.
     pub fn discover(start: &Utf8Path) -> Result<Self, VcsError> {
+        Self::discover_with(start, Access::default())
+    }
+
+    /// As [`JjRepository::discover`], with the config and the limit of `access`.
+    ///
+    /// # Errors
+    ///
+    /// As [`JjRepository::discover`].
+    pub fn discover_with(start: &Utf8Path, access: Access) -> Result<Self, VcsError> {
         let found = start
             .ancestors()
             .find(|dir| dir.join(JJ_DIR).is_dir())
@@ -296,19 +338,12 @@ impl JjRepository {
         let workspace = load_workspace(found.as_std_path())?;
         let root = Utf8PathBuf::from_path_buf(workspace.workspace_root().to_owned())
             .map_err(VcsError::NotUtf8)?;
-        let repo = head_repo(&workspace)?;
+        let repo = access.head_repo(&workspace, &root)?;
         let workspace = workspace.workspace_name().to_owned();
         if repo.view().get_wc_commit_id(&workspace).is_none() {
             return Err(VcsError::NoWorkingCopy(root));
         }
-        Ok(Self {
-            repo,
-            workspace,
-            root,
-            config: None,
-            limit: ByteLimit::DEFAULT,
-            prefixes: OnceLock::new(),
-        })
+        Ok(Self { repo, workspace, root, access, prefixes: OnceLock::new() })
     }
 
     /// `tree`, a snapshot of `wc_commit`, with `restore`'s conflict back at its path, when
@@ -339,7 +374,7 @@ impl JjRepository {
             return Ok(None);
         };
         let store = tree.store();
-        let content = read_blob(store, &save.repo_path, &id, self.limit)?;
+        let content = read_blob(store, &save.repo_path, &id, self.access.limit)?;
         let value = native::parse_back(
             store,
             &save.repo_path,
@@ -360,13 +395,14 @@ impl JjRepository {
     /// The repository, taking the user's jj config for its snapshots from `config`.
     #[must_use]
     pub fn with_config(self, config: config::ConfigEnv) -> Self {
-        Self { config: Some(config), prefixes: OnceLock::new(), ..self }
+        let access = Access { config: Some(config), ..self.access };
+        Self { access, prefixes: OnceLock::new(), ..self }
     }
 
     /// The repository reading at most `limit` bytes of a file from the store.
     #[must_use]
     pub fn with_limit(self, limit: ByteLimit) -> Self {
-        Self { limit, ..self }
+        Self { access: Access { limit, ..self.access }, ..self }
     }
 
     /// Snapshot the working copy as jj does before a command, with the user's jj config.
@@ -385,9 +421,8 @@ impl JjRepository {
         restore: Option<&Restore<'_>>,
         git_lock: Option<&jj_lib::lock::FileLock>,
     ) -> Result<(), VcsError> {
-        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, snapshot, settings } =
-            config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
+            self.access.load(&self.root)?;
         let name = workspace.workspace_name().to_owned();
         let colocated =
             colocated_git(workspace.repo_loader().store(), workspace.workspace_root()).is_some();
@@ -686,7 +721,7 @@ impl JjRepository {
     }
 
     fn read_file(&self, path: &RepoPath, id: &FileId) -> Result<Vec<u8>, VcsError> {
-        read_blob(self.repo.store(), path, id, self.limit)
+        read_blob(self.repo.store(), path, id, self.access.limit)
     }
 
     /// `@-`: the working-copy commit's parents in the order it holds them, as `jj diff`
@@ -1166,8 +1201,7 @@ impl Repository for JjRepository {
             .unwrap_or(MIN_CONFLICT_MARKER_LEN);
         Ok(Some(Arc::new(ConflictSave {
             root: self.root.clone(),
-            config: self.config.clone(),
-            limit: self.limit,
+            access: self.access.clone(),
             path: path.to_owned(),
             repo_path,
             change: wc.change_id().clone(),
@@ -1179,7 +1213,7 @@ impl Repository for JjRepository {
     }
 
     fn refresh(&mut self) -> Result<(), VcsError> {
-        self.set_repo(head_repo(&self.workspace()?)?);
+        self.set_repo(self.access.head_repo(&self.workspace()?, &self.root)?);
         Ok(())
     }
 
@@ -1200,8 +1234,7 @@ fn save_description(path: &Utf8Path) -> String {
 #[derive(Debug)]
 struct ConflictSave {
     root: Utf8PathBuf,
-    config: Option<config::ConfigEnv>,
-    limit: ByteLimit,
+    access: Access,
     path: Utf8PathBuf,
     repo_path: RepoPathBuf,
     /// The change whose working-copy commit held the conflict.
@@ -1228,8 +1261,7 @@ impl vcs::ConflictSave for ConflictSave {
     fn save(&self, resolved: bool) -> Result<vcs::SaveRecord, VcsError> {
         // A panic in another save leaves the last value written, which is still accurate.
         let mut resolution = self.resolution.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut repo = JjRepository::discover(&self.root)?.with_limit(self.limit);
-        repo.config.clone_from(&self.config);
+        let mut repo = JjRepository::discover_with(&self.root, self.access.clone())?;
         let restore = resolution
             .as_ref()
             .filter(|_| !resolved)
@@ -1252,8 +1284,7 @@ impl vcs::ConflictSave for ConflictSave {
     /// Snapshot the working copy, so jj holds what the file has on disk before it goes.
     /// A snapshot leaves out a new file that is ignored, too large or not tracked by config.
     fn prepare_removal(&self, as_written: bool) -> Result<(), VcsError> {
-        let mut repo = JjRepository::discover(&self.root)?.with_limit(self.limit);
-        repo.config.clone_from(&self.config);
+        let mut repo = JjRepository::discover_with(&self.root, self.access.clone())?;
         repo.snapshot()?;
         let held = repo
             .working_copy_commit()?

@@ -312,9 +312,7 @@ impl InCommit {
     ///
     /// [`VcsError`] when the repository refuses the update or cannot be read or written.
     pub fn update_working_copy(&self) -> Result<Freshness, VcsError> {
-        JjRepository::discover(&self.root)?
-            .with_config(self.discovery.jj_config())
-            .with_limit(self.discovery.limit())
+        JjRepository::discover_with(&self.root, self.discovery.jj_access())?
             .update_stale_working_copy()
     }
 
@@ -335,9 +333,7 @@ impl InCommit {
     /// ([`JjRepository::write_conflict_since`]), or has moved past the preview the copy is
     /// bound to ([`JjRepository::write_conflict_at`]).
     pub fn write(&self, content: &[u8], dry_run: bool) -> Result<Rewrite, VcsError> {
-        let mut repo = JjRepository::discover(&self.root)?
-            .with_config(self.discovery.jj_config())
-            .with_limit(self.discovery.limit());
+        let mut repo = JjRepository::discover_with(&self.root, self.discovery.jj_access())?;
         // A poisoned lock still holds a whole commit ID: the lock guards one assignment.
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let rewrite = match self.previewed.as_deref().filter(|_| !dry_run) {

@@ -708,7 +708,6 @@ err-immutable = commit { $rev } is immutable
 err-not-conflicted-at = { $path } is not conflicted at { $rev }
 err-bad-config = { $key } has the unknown value { $value }
 err-backend = { $context }: { $detail }
-err-concurrent-operations = the repository has { $count } concurrent operations; any jj command reconciles them
 err-not-a-file-conflict = { $path } is not a conflict of files
 err-not-in-solution = { $path } is not a file in the merged commit
 err-crossed-changes = a copy of { $change } descends from another divergent change, and the other way round; converge one alone with -r 'change_id(CHANGE)'

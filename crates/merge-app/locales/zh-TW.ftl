@@ -575,7 +575,6 @@ err-immutable = 提交 { $rev } 不可變更
 err-not-conflicted-at = { $path } 在 { $rev } 中沒有衝突
 err-bad-config = { $key } 的值 { $value } 未知
 err-backend = { $context }：{ $detail }
-err-concurrent-operations = 儲存庫有 { $count } 個並行操作；任何 jj 命令都會協調它們
 err-not-a-file-conflict = { $path } 不是檔案之間的衝突
 err-not-in-solution = { $path } 不是合併後的提交中的檔案
 err-crossed-changes = { $change } 的副本與另一個分歧變更的副本互為後代；請單獨收斂其中一個：-r 'change_id(CHANGE)'

@@ -47,11 +47,7 @@ impl Backend for Jj {
         root: &Utf8Path,
         discovery: &Discovery,
     ) -> Result<Box<dyn Repository>, VcsError> {
-        Ok(Box::new(
-            JjRepository::discover(root)?
-                .with_config(discovery.jj_config())
-                .with_limit(discovery.limit()),
-        ))
+        Ok(Box::new(JjRepository::discover_with(root, discovery.jj_access())?))
     }
 
     fn only_jj_semantics(&self) -> bool {

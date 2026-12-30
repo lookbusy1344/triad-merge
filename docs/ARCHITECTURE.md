@@ -193,7 +193,7 @@ Each backend reads and writes the content of a repository through the abstractio
 
 ### 4.2 `vcs-jj`
 
-`JjRepository` holds a jj-lib `ReadonlyRepo` at the single head operation of the workspace, the workspace name and root, and the jj config that its snapshots read. More than one head operation is an error. triad refuses concurrent operations and never reconciles them.
+`JjRepository` holds a jj-lib `ReadonlyRepo` at the single head operation of the workspace, the workspace name and root, and the jj config that its snapshots read. If there is more than one head operation, a load first merges them with `RepoLoader::load_at_head`, as each jj command does.
 
 - **Conflicts** are the merged tree value of the working-copy commit. Its adds are the sides and its removes are the bases, in the sequence of jj. Thus an n-sided conflict gets to the core whole.
 - **Saves:**

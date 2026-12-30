@@ -587,7 +587,6 @@ err-immutable = 커밋 { $rev }은(는) 변경할 수 없습니다
 err-not-conflicted-at = { $path }은(는) { $rev }에서 충돌하지 않습니다
 err-bad-config = { $key }의 값 { $value }을(를) 알 수 없습니다
 err-backend = { $context }: { $detail }
-err-concurrent-operations = 저장소에 동시 작업이 { $count }개 있습니다. 아무 jj 명령이나 이를 조정합니다
 err-not-a-file-conflict = { $path }은(는) 파일 간 충돌이 아닙니다
 err-not-in-solution = { $path }은(는) 병합된 커밋의 파일이 아닙니다
 err-crossed-changes = { $change }의 사본과 다른 분기된 변경의 사본이 서로의 자손입니다. 다음으로 하나만 수렴하세요: -r 'change_id(CHANGE)'

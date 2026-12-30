@@ -714,7 +714,6 @@ err-immutable = le commit { $rev } est immuable
 err-not-conflicted-at = { $path } n’est pas en conflit à { $rev }
 err-bad-config = { $key } a la valeur inconnue { $value }
 err-backend = { $context } : { $detail }
-err-concurrent-operations = le dépôt a { $count } opérations concurrentes ; n’importe quelle commande jj les réconcilie
 err-not-a-file-conflict = { $path } n’est pas un conflit de fichiers
 err-not-in-solution = { $path } n’est pas un fichier du commit fusionné
 err-crossed-changes = une copie de { $change } descend d’un autre changement divergent, et inversement ; faites converger un seul changement avec -r 'change_id(CHANGE)'

@@ -783,7 +783,7 @@ impl JjRepository {
 
     /// What `revsets` ask for, with the user's aliases.
     fn search(&self, revsets: &[String]) -> Result<Search, VcsError> {
-        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+        let env = self.access.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let settings = config::load(&env, self.root.as_std_path())
             .map_err(backend("reading jj's config"))?
             .settings;

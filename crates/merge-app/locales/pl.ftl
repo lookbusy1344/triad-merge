@@ -729,7 +729,6 @@ err-immutable = commit { $rev } jest niezmienny
 err-not-conflicted-at = { $path } nie ma konfliktów w { $rev }
 err-bad-config = { $key } ma nieznaną wartość { $value }
 err-backend = { $context }: { $detail }
-err-concurrent-operations = repozytorium ma współbieżne operacje ({ $count }); każde polecenie jj je uzgadnia
 err-not-a-file-conflict = { $path } nie jest konfliktem plików
 err-not-in-solution = { $path } nie jest plikiem w scalonym commicie
 err-crossed-changes = kopia { $change } pochodzi od innej rozbieżnej zmiany i odwrotnie; uzgodnij jedną osobno za pomocą -r 'change_id(CHANGE)'

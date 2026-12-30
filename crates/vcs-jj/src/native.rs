@@ -342,7 +342,7 @@ impl JjRepository {
     /// before any write; [`VcsError::Backend`] when the repository or the working copy
     /// cannot be read or written.
     pub fn update_stale_working_copy(&mut self) -> Result<Freshness, VcsError> {
-        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+        let env = self.access.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, snapshot, .. } =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
         let name = workspace.workspace_name().to_owned();
@@ -501,7 +501,7 @@ impl JjRepository {
     /// The user's revset aliases over jj's defaults for `trunk()`, `immutable_heads()`,
     /// `immutable()` and `mutable()`, and the user's email for `mine()`.
     pub(crate) fn revsets(&self) -> Result<Revsets, VcsError> {
-        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+        let env = self.access.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let loaded =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
         revsets_from(&loaded.settings)
@@ -918,7 +918,7 @@ impl JjRepository {
         dry_run: bool,
         mutate: impl FnOnce(&Self, &mut MutableRepo) -> Result<(Mutated, T), VcsError>,
     ) -> Result<(Rewrite, T), VcsError> {
-        let env = self.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
+        let env = self.access.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, .. } =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
         let colocated =

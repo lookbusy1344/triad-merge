@@ -575,7 +575,6 @@ err-immutable = コミット { $rev } は変更できません
 err-not-conflicted-at = { $path } は { $rev } で競合していません
 err-bad-config = { $key } の値 { $value } は不明です
 err-backend = { $context }: { $detail }
-err-concurrent-operations = リポジトリに並行する操作が { $count } 件あります。jj のどのコマンドでも統合されます
 err-not-a-file-conflict = { $path } はファイルの競合ではありません
 err-not-in-solution = { $path } はマージしたコミットのファイルではありません
 err-crossed-changes = { $change } のコピーと別の分岐した変更のコピーが互いの子孫です。次の指定で 1 つだけ収束してください: -r 'change_id(CHANGE)'

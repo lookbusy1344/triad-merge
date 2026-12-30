@@ -42,8 +42,6 @@ Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/ch
 
 ### 3.1 Reliability and validation
 
-Discovery refuses two operation heads and does not change them in jj and internal jj repositories (`vcs-jj/tests/main.rs`, `DESIGN.md` §A7.1).
-
 Escape and Return in the macOS alerts have only a manual check with a hardware keyboard. Unit tests examine the cancel flag of a button only. A synthetic Escape from automation does not reach an AppKit sheet, also in TextEdit. Thus no automatic test can press these keys.
 
 The questions with a cancel button (`strings::prompt::button`) pass the manual check in these windows: merge, diff, Select changes, Split and converge. One question has no check: a save into a commit that changes the conflicts of its descendants. Escape keeps the work, and Return does nothing when Escape takes the first button. Repeat the check after a change to the prompts or to `gpui_platform_macos`.

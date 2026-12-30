@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use camino::Utf8PathBuf;
 use merge_content::ByteLimit;
 use vcs::{RepoKind, Repository, VcsError};
+use vcs_jj::Access;
 use vcs_jj::config::ConfigEnv;
 
 use crate::backend;
@@ -56,6 +57,11 @@ impl Discovery {
     /// The config jj reads in this run.
     pub(crate) fn jj_config(&self) -> ConfigEnv {
         self.jj_config.as_deref().map_or_else(ConfigEnv::from_process, ConfigEnv::clone)
+    }
+
+    /// How this run reads and writes a jj repository.
+    pub(crate) fn jj_access(&self) -> Access {
+        Access { config: Some(self.jj_config()), limit: self.limit }
     }
 
     /// As [`RunRepository::find`], reading this run's jj config. A backend that confirms by

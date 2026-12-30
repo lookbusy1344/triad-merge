@@ -998,7 +998,10 @@ impl JjRepository {
                 skipped.push((shown(), vcs::split::BINARY_REASON.to_owned()));
                 continue;
             }
-            if [&left, &right].iter().any(|text| vcs::split::has_too_many_lines(text, self.limit)) {
+            if [&left, &right]
+                .iter()
+                .any(|text| vcs::split::has_too_many_lines(text, self.access.limit))
+            {
                 skipped.push((shown(), vcs::split::TOO_MANY_LINES_REASON.to_owned()));
                 continue;
             }

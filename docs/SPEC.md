@@ -452,7 +452,7 @@ Native mode (`triad-merge diff PATH`):
   - When several commits qualify and none is an ancestor of another, the command lists each by its ID and summary, and a copy of a divergent change by `CHANGE/N`. It gives a `--rev` value for one, and exits with 3. When no commit changed PATH, it says so and exits with 3.
   - In a shallow clone of git, the oldest commits have parents that the clone does not hold. When the search gets to one of them, the command names it, asks for `git fetch --unshallow`, and exits with 3. In a jj repository, the oldest commits have no parents, thus one can be the last change, as in `jj log PATH`.
   - It needs exactly one PATH, and conflicts with `--rev`, `--op`, `--since` and `--inspect`.
-- jj is read at its head operation, without a snapshot, so `--rev @` shows the working-copy commit as of the last jj command. Opening writes nothing to a jj repository: when concurrent operations have left more than one head operation, it refuses with an error and leaves jj to reconcile them on its next command.
+- jj is read at its head operation, without a snapshot, so `--rev @` shows the working-copy commit as of the last jj command. Opening writes nothing to a jj repository that has one head operation. When concurrent operations left more than one, triad merges them as each jj command does: in an operation with the description `reconcile divergent operations`, with the user and the host of the jj config.
 - Each Save snapshots the working copy, as §6.1's Save says.
 
 Select changes (`triad-merge edit LEFT RIGHT OUTPUT`).
