@@ -85,6 +85,7 @@ fn open(cx: &mut TestAppContext, has_menus: bool) -> (AnyWindowHandle, Entity<Ho
             diff_font_size: None,
             journal_dir: None,
             watch_files: false,
+            write_queue: None,
         };
         triad_embed::init(options, cx);
         cx.bind_keys([KeyBinding::new("f5", Reload, None)]);

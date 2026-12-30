@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::Utf8PathBuf;
 use merge_content::ByteLimit;
-use vcs::{RepoKind, Repository, VcsError};
+use vcs::{RepoKind, Repository, VcsError, WriteQueue};
 use vcs_jj::Access;
 use vcs_jj::config::ConfigEnv;
 
@@ -18,7 +18,8 @@ use crate::native::{self, Repo};
 use crate::{jj_config, resolve};
 
 /// How a run finds and opens repositories: the user's jj config that jj's snapshots, writes
-/// and revsets read, and the most bytes a file read from a repository may hold. A front end
+/// and revsets read, the most bytes a file read from a repository may hold, and the queue that
+/// orders its writes. A front end
 /// builds it once from the run's [`Env`] and settings and finds every repository of the run
 /// through it.
 #[derive(Clone, Default)]
@@ -26,6 +27,7 @@ pub struct Discovery {
     /// Shared by every copy; the process's config, read when used, when unset.
     jj_config: Option<Arc<ConfigEnv>>,
     limit: ByteLimit,
+    write_queue: Option<Arc<dyn WriteQueue>>,
 }
 
 impl Discovery {
@@ -39,13 +41,24 @@ impl Discovery {
     /// A discovery whose jj snapshots read `config`.
     #[must_use]
     pub fn new(config: ConfigEnv) -> Self {
-        Self { jj_config: Some(Arc::new(config)), limit: ByteLimit::DEFAULT }
+        Self { jj_config: Some(Arc::new(config)), ..Self::default() }
     }
 
     /// This discovery, its repositories reading at most `limit` bytes of a file.
     #[must_use]
     pub fn with_limit(self, limit: ByteLimit) -> Self {
         Self { limit, ..self }
+    }
+
+    /// This discovery, each write to its repositories waiting for a turn in `queue`.
+    #[must_use]
+    pub fn with_write_queue(self, queue: Option<Arc<dyn WriteQueue>>) -> Self {
+        Self { write_queue: queue, ..self }
+    }
+
+    /// Where the writes of this run wait for their turn.
+    pub(crate) fn write_queue(&self) -> Option<Arc<dyn WriteQueue>> {
+        self.write_queue.clone()
     }
 
     /// The most bytes a file read in this run may hold.
@@ -61,7 +74,11 @@ impl Discovery {
 
     /// How this run reads and writes a jj repository.
     pub(crate) fn jj_access(&self) -> Access {
-        Access { config: Some(self.jj_config()), limit: self.limit }
+        Access {
+            config: Some(self.jj_config()),
+            limit: self.limit,
+            write_queue: self.write_queue(),
+        }
     }
 
     /// As [`RunRepository::find`], reading this run's jj config. A backend that confirms by
@@ -325,6 +342,7 @@ impl fmt::Debug for Discovery {
         f.debug_struct("Discovery")
             .field("jj_config", &self.jj_config.is_some())
             .field("limit", &self.limit)
+            .field("write_queue", &self.write_queue)
             .finish()
     }
 }

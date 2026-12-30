@@ -22,6 +22,7 @@ fn options() -> Options {
         diff_font_size: None,
         journal_dir: None,
         watch_files: false,
+        write_queue: None,
     }
 }
 
@@ -796,7 +797,10 @@ fn a_request_outside_a_repository_is_an_error(cx: &mut TestAppContext) {
 
 /// Tests that build jj repositories, which the `quick` profile leaves out.
 mod jj_repo {
-    use vcs_jj::testing::{Committed, Fixture, Held};
+    use std::sync::Arc;
+
+    use vcs::testing::Turns;
+    use vcs_jj::testing::{Committed, Fixture, Held, op_heads_at};
 
     use super::*;
 
@@ -1019,6 +1023,49 @@ mod jj_repo {
                 assert_eq!(end.outcome, Outcome::Cancelled);
             }
         }
+    }
+
+    /// The windows get the queue of the host: each operation from the open of a split to its
+    /// end is in a turn.
+    #[gpui_kit::test]
+    fn each_write_of_a_window_waits_for_its_turn(cx: &mut TestAppContext) {
+        let fixture = edited();
+        let root = fixture.root().to_owned();
+        let state = move || op_heads_at(&root);
+        let queue = Turns::new(state.clone());
+        let options = Options { write_queue: Some(Arc::clone(&queue) as _), ..options() };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            triad_embed::init(options, cx);
+        });
+        let mut now = state();
+        let (opened, ends) = open(cx, Request::split(fixture.root().as_std_path(), None));
+        let window = window(opened);
+        let opening = queue.taken().len();
+        press(cx, window, "1");
+        window
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(merge_app::split_window::description_id(1), cx);
+                window.input("Change a", cx);
+                window.click(merge_app::split_window::SPLIT_ID, cx);
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+        assert_eq!(ends.problems(), Vec::<String>::new());
+        let commits = fixture.visible_commits();
+        assert!(commits.iter().any(|commit| commit.description == "Change a"), "{commits:?}");
+
+        let taken = queue.taken();
+        assert!(taken.len() > opening, "the split takes a turn: {taken:?}");
+        for turn in taken {
+            let [asked, root] = [turn.root.as_path(), fixture.root().as_std_path()]
+                .map(|root| std::fs::canonicalize(root).expect("the root"));
+            assert_eq!(asked, root);
+            assert_eq!(turn.states[0], now, "a write outside a turn");
+            now.clone_from(&turn.states[1]);
+        }
+        assert_eq!(now, state(), "a write after the last turn");
     }
 
     const CONFLICTED: &str = "a.txt";

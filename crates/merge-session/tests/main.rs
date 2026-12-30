@@ -15,4 +15,5 @@ mod native;
 mod origin;
 mod rename_oracle;
 mod resolve;
+mod write_queue;
 mod write_relative;

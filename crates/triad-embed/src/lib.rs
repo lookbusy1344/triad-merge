@@ -21,6 +21,7 @@ mod request;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The icons of the windows. A host with its own asset source gives it these for each path that
 /// it does not know.
@@ -53,6 +54,8 @@ pub use merge_view::local_time::LocalOffset;
 pub use request::Request;
 /// Which ID of a commit an [`id_chip`] shows.
 pub use vcs::IdKind;
+/// The queue of [`Options::write_queue`].
+pub use vcs::{WriteQueue, WriteTurn};
 
 /// How the windows of triad run in the host.
 #[derive(Debug, Clone)]
@@ -74,6 +77,8 @@ pub struct Options {
     pub journal_dir: Option<PathBuf>,
     /// Whether the windows watch their files for changes that another program makes.
     pub watch_files: bool,
+    /// Where each write to a repository waits for its turn; none to write immediately.
+    pub write_queue: Option<Arc<dyn WriteQueue>>,
 }
 
 impl Default for Options {
@@ -87,6 +92,7 @@ impl Default for Options {
             diff_font_size: None,
             journal_dir: merge_session::journal_dir(),
             watch_files: true,
+            write_queue: None,
         }
     }
 }
@@ -99,6 +105,7 @@ struct Host {
     watching: Watching,
     journal_dir: Option<PathBuf>,
     diff_font_size: Option<f32>,
+    write_queue: Option<Arc<dyn WriteQueue>>,
 }
 
 impl Global for Host {}
@@ -115,6 +122,7 @@ pub fn init(options: Options, cx: &mut App) {
         diff_font_size,
         journal_dir,
         watch_files,
+        write_queue,
     } = options;
     let (settings, _) = read_settings(settings_file.as_ref(), host_keys);
     let system = sys_locale::get_locale();
@@ -129,6 +137,7 @@ pub fn init(options: Options, cx: &mut App) {
         watching,
         journal_dir,
         diff_font_size,
+        write_queue,
     });
 }
 
@@ -223,7 +232,7 @@ pub fn open(
     on_end: impl FnOnce(End, &mut App) + 'static,
     cx: &mut App,
 ) -> Task<Result<Option<AnyWindowHandle>, OpenError>> {
-    let Some(Host { settings_file, ignored_keys, watching, journal_dir, .. }) =
+    let Some(Host { settings_file, ignored_keys, watching, journal_dir, write_queue, .. }) =
         cx.try_global::<Host>().cloned()
     else {
         return Task::ready(Err(OpenError::NotInitialised));
@@ -234,7 +243,7 @@ pub fn open(
     let settling = cx.background_spawn(async move {
         let (settings, errors) = read_settings(settings_file.as_ref(), ignored_keys);
         let dir = request.dir.clone();
-        merge_cli::prepare(request.window(&settings), settings, errors, dir)
+        merge_cli::prepare(request.window(&settings), settings, errors, dir, write_queue)
     });
     cx.spawn(async move |cx| {
         let form = match settling.await? {

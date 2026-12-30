@@ -1173,6 +1173,16 @@ impl Fixture {
     }
 }
 
+/// The operation heads of the repository at `root`, in hex, sorted. The read merges no heads.
+#[must_use]
+pub fn op_heads_at(root: &Utf8Path) -> String {
+    let workspace = crate::load_workspace(root.as_std_path()).expect("the workspace");
+    let heads = crate::op_heads(workspace.repo_loader()).expect("the operation heads");
+    let mut heads: Vec<String> = heads.iter().map(ObjectId::hex).collect();
+    heads.sort_unstable();
+    heads.join(" ")
+}
+
 /// What `commit` holds at `path` in `repo`.
 fn held(repo: &ReadonlyRepo, commit: &Commit, path: &str) -> Held {
     let repo_path = RepoPathBuf::from_internal_string(path).expect("a repository path");

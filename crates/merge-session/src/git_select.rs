@@ -149,7 +149,9 @@ pub fn open(cwd: &Path, select: &Select, run: &mut RunRepository) -> Result<Sele
     }
     let limit = run.discovery().limit();
     let root = run.require()?.root().to_owned();
-    let repo = GitRepository::open(&root)?.with_limit(limit);
+    let repo = GitRepository::open(&root)?
+        .with_limit(limit)
+        .with_write_queue(run.discovery().write_queue());
     let within = paths
         .iter()
         .map(|path| inside(cwd, path, &root, *action))

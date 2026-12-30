@@ -112,6 +112,10 @@ impl GitRepository {
         if request.placement == Placement::Parallel {
             return Err(refuse(GitSplitError::NeedsJj("split --parallel")));
         }
+        // The turn comes before the reads, so the choice is checked against what they find.
+        let _turn = (self.write_queue.as_ref())
+            .filter(|_| request.apply)
+            .map(|queue| queue.wait(self.root.as_std_path()));
         if let Some(state) = self.repo.state() {
             return Err(refuse(GitSplitError::InProgress(operation_name(&state))));
         }

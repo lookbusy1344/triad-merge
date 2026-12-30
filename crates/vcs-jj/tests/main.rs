@@ -33,6 +33,8 @@ mod snapshot;
 mod split;
 #[path = "jj/stack.rs"]
 mod stack;
+#[path = "jj/write_queue.rs"]
+mod write_queue;
 
 use camino::{Utf8Path, Utf8PathBuf};
 use vcs::testing::Entry;

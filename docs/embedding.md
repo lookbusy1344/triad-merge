@@ -127,6 +127,19 @@ The About window belongs to no request. All the windows of triad share one, and 
 
 On Linux and Windows, GPUI quits the application when its last window closes. A host that continues without a window sets `QuitMode::Explicit`. A resolve run keeps a window open between two files, so it does not cause this quit.
 
+## Order the writes
+
+A host that writes to the same repository can order its writes and those of triad. `Options::write_queue` takes a `WriteQueue` of the host. Each write of a triad window to a repository then calls `WriteQueue::wait` with the root of the working copy. The write starts when the call returns, and its turn ends when the returned value drops. A turn can be the guard of a lock.
+
+After the wait, triad reads the repository again and checks its targets. If the host changed them, the write stops and the window tells why. No turn is active while a window asks the user a question.
+
+- These take a turn: each operation of jj, the record of the files on disk included, and each write to the index or to `HEAD` of git. A discard holds its turn while it writes the files. An open or a refresh of a jj repository takes a turn only when it merges concurrent operations.
+- These take no turn: a save of a file on disk, before triad records it in the repository, and a read.
+
+`wait` blocks a background thread of GPUI, never the UI thread. The end of the turn before it must not depend on that thread, on the end of a request, or on an answer in a triad window. A write takes one turn, and never a second one inside it.
+
+With no queue, the writes start immediately. The locks of jj and git still protect the repository, as between two commands.
+
 ## Read the repository again
 
 triad opens the repository itself, and writes jj operations as a jj command does. The host does not see these writes in a repository that it loaded before.

@@ -85,7 +85,7 @@ use pollster::FutureExt as _;
 use vcs::{
     Annotation, ChangeInfo, Conflict, ConflictStyle, ConflictTerm, EntryKind, IdKind, LineOrigin,
     Parent, Pinned, Recorded, RepoKind, Repository, RevSpec, Term, TermContent, Timestamp,
-    VcsError,
+    VcsError, WriteQueue,
 };
 
 /// The directory that marks a jj workspace's root.
@@ -226,6 +226,8 @@ pub struct Access {
     pub config: Option<config::ConfigEnv>,
     /// The most bytes a file read from the store may hold.
     pub limit: ByteLimit,
+    /// Where each write waits for its turn; none to write immediately.
+    pub write_queue: Option<Arc<dyn WriteQueue>>,
 }
 
 impl Access {
@@ -236,16 +238,18 @@ impl Access {
     }
 
     /// The repository of `workspace`, which has jj's default settings, at its head operation.
-    /// Several heads merge with the user's jj config.
+    /// Several heads merge with the user's jj config, in a turn of the write queue.
     fn head_repo(
         &self,
         workspace: &Workspace,
         root: &Utf8Path,
     ) -> Result<Arc<ReadonlyRepo>, VcsError> {
         let loader = workspace.repo_loader();
-        let head = match <[OperationId; 1]>::try_from(op_heads(loader)?) {
-            Ok([head]) => head,
-            Err(_) => head_repo(&self.load(root)?.workspace)?.op_id().clone(),
+        let head = if let [head] = op_heads(loader)?.as_slice() {
+            head.clone()
+        } else {
+            let _turn = self.write_queue.as_ref().map(|queue| queue.wait(root.as_std_path()));
+            head_repo(&self.load(root)?.workspace)?.op_id().clone()
         };
         let operation = loader
             .load_operation(&head)
@@ -325,7 +329,7 @@ impl JjRepository {
         Self::discover_with(start, Access::default())
     }
 
-    /// As [`JjRepository::discover`], with the config and the limit of `access`.
+    /// As [`JjRepository::discover`], with the config, the limit and the write queue of `access`.
     ///
     /// # Errors
     ///
@@ -405,6 +409,18 @@ impl JjRepository {
         Self { access: Access { limit, ..self.access }, ..self }
     }
 
+    /// [`JjRepository::snapshot_in_turn`], in a turn of the write queue.
+    fn take_snapshot(
+        &mut self,
+        description: &str,
+        as_snapshot: bool,
+        restore: Option<&Restore<'_>>,
+    ) -> Result<(), VcsError> {
+        let queue = self.access.write_queue.clone();
+        let _turn = queue.as_ref().map(|queue| queue.wait(self.root.as_std_path()));
+        self.snapshot_in_turn(description, as_snapshot, restore, None)
+    }
+
     /// Snapshot the working copy as jj does before a command, with the user's jj config.
     /// When the snapshot changed the working-copy commit's tree, it is written in an
     /// operation described by `description`, marked as a snapshot when `as_snapshot`: into
@@ -413,8 +429,9 @@ impl JjRepository {
     /// under jj's git import and export lock, taken before the head operation loads. The
     /// repository reads at the resulting operation afterwards. With `restore`, a file whose
     /// markers jj stored as text gets the retained conflict back ([`JjRepository::restored`]).
-    /// `git_lock` is the git import and export lock when the caller already holds it.
-    fn take_snapshot(
+    /// `git_lock` is the git import and export lock when the caller already holds it. The
+    /// caller has the turn of the write queue.
+    fn snapshot_in_turn(
         &mut self,
         description: &str,
         as_snapshot: bool,
@@ -1178,7 +1195,7 @@ impl Repository for JjRepository {
     }
 
     fn snapshot(&mut self) -> Result<(), VcsError> {
-        self.take_snapshot(SNAPSHOT_DESCRIPTION, true, None, None)
+        self.take_snapshot(SNAPSHOT_DESCRIPTION, true, None)
     }
 
     fn conflict_save(
@@ -1221,7 +1238,7 @@ impl Repository for JjRepository {
     fn record_save(&mut self, path: &Utf8Path, _resolved: bool) -> Result<(), VcsError> {
         RepoPathBuf::from_relative_path(path)
             .map_err(|_| VcsError::OutsideRepository(path.to_owned()))?;
-        self.take_snapshot(&save_description(path), false, None, None)
+        self.take_snapshot(&save_description(path), false, None)
     }
 }
 
@@ -1266,7 +1283,7 @@ impl vcs::ConflictSave for ConflictSave {
             .as_ref()
             .filter(|_| !resolved)
             .map(|resolution| Restore { save: self, resolution });
-        repo.take_snapshot(&save_description(&self.path), false, restore.as_ref(), None)?;
+        repo.take_snapshot(&save_description(&self.path), false, restore.as_ref())?;
         let wc = repo.working_copy_commit()?;
         *resolution = if resolved && *wc.change_id() == self.change {
             let value = wc

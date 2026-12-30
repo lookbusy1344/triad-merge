@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use merge_config::settings::{self, Settings};
 use merge_content::ByteLimit;
@@ -40,6 +41,8 @@ use merge_session::{
 };
 
 pub use merge_session::{ExitCode, WindowForm};
+
+use vcs::WriteQueue;
 
 use crate::args::{Batch, Invocation, JjBatch, ParseError, parse_over};
 
@@ -372,7 +375,8 @@ pub enum Settled {
 
 /// Settle `window` for a caller that opens it in its own process, as a run of the command in
 /// `cwd` does: the repository, the semantics of a merge, and the first listing. It blocks on
-/// files and repositories.
+/// files and repositories. Each write to a repository, now and in the window, waits for its
+/// turn in `write_queue`.
 ///
 /// # Errors
 ///
@@ -382,9 +386,11 @@ pub fn prepare(
     settings: Settings,
     settings_errors: Vec<String>,
     cwd: Option<PathBuf>,
+    write_queue: Option<Arc<dyn WriteQueue>>,
 ) -> Result<Settled, CliError> {
     let env = Env::from_process();
-    let discovery = Discovery::from_env(&env).with_limit(settings.max_file_size);
+    let discovery =
+        Discovery::from_env(&env).with_limit(settings.max_file_size).with_write_queue(write_queue);
     let run = Run { env: &env, discovery: &discovery, reader: Reader::Program };
     let mut stdout = Vec::new();
     let prepared = prepare_window(window, &settings, cwd.as_deref(), run, &mut stdout)?;

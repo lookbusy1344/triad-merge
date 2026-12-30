@@ -18,7 +18,7 @@ use merge_content::ByteLimit;
 use vcs::{
     Annotation, ChangeInfo, CommitId, Conflict, ConflictStyle, ConflictTerm, EntryKind, LineOrigin,
     MergeCandidates, Parent, Pinned, Recorded, RepoKind, Repository, RevSpec, Term, TermContent,
-    Timestamp, VcsError,
+    Timestamp, VcsError, WriteQueue,
 };
 
 const HEAD: &str = "HEAD";
@@ -53,6 +53,8 @@ pub struct GitRepository {
     root: Utf8PathBuf,
     /// The most bytes a blob or a filter's output may hold.
     limit: ByteLimit,
+    /// Where each write waits for its turn; none to write immediately.
+    write_queue: Option<Arc<dyn WriteQueue>>,
 }
 
 /// The git operation a conflict belongs to: `HEAD`'s commit and the target of each of
@@ -72,6 +74,7 @@ struct ConflictSave {
     root: Utf8PathBuf,
     path: Utf8PathBuf,
     limit: ByteLimit,
+    write_queue: Option<Arc<dyn WriteQueue>>,
     entries: Vec<gix::index::Entry>,
     operation: Operation,
     staged: Mutex<Option<Staged>>,
@@ -81,6 +84,7 @@ impl vcs::ConflictSave for ConflictSave {
     fn save(&self, resolved: bool) -> Result<vcs::SaveRecord, VcsError> {
         // A panic in another save leaves the last value written, which is still accurate.
         let mut staged = self.staged.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = self.write_queue.as_ref().map(|queue| queue.wait(self.root.as_std_path()));
         let staging = GitRepository::open(&self.root)?.with_limit(self.limit).stage_save(
             &self.path,
             resolved,
@@ -190,13 +194,19 @@ impl GitRepository {
             return Err(VcsError::NoWorkingCopy(git_dir.to_owned()));
         };
         let root = Utf8PathBuf::from_path_buf(workdir.to_owned()).map_err(VcsError::NotUtf8)?;
-        Ok(Self { repo, root, limit: ByteLimit::DEFAULT })
+        Ok(Self { repo, root, limit: ByteLimit::DEFAULT, write_queue: None })
     }
 
     /// The repository reading at most `limit` bytes of a blob or a filter's output.
     #[must_use]
     pub fn with_limit(self, limit: ByteLimit) -> Self {
         Self { limit, ..self }
+    }
+
+    /// The repository with each write waiting for its turn in `queue`.
+    #[must_use]
+    pub fn with_write_queue(self, queue: Option<Arc<dyn WriteQueue>>) -> Self {
+        Self { write_queue: queue, ..self }
     }
 
     fn blob(&self, id: impl Into<gix::ObjectId>) -> Result<Vec<u8>, VcsError> {
@@ -1152,6 +1162,7 @@ impl Repository for GitRepository {
             root: self.root.clone(),
             path: path.to_owned(),
             limit: self.limit,
+            write_queue: self.write_queue.clone(),
             entries,
             operation,
             staged: Mutex::new(None),
@@ -1161,6 +1172,7 @@ impl Repository for GitRepository {
     fn record_save(&mut self, path: &Utf8Path, resolved: bool) -> Result<(), VcsError> {
         check_inside(path)?;
         if resolved {
+            let _turn = self.write_queue.as_ref().map(|queue| queue.wait(self.root.as_std_path()));
             self.stage_save(path, true, None)?;
         }
         Ok(())

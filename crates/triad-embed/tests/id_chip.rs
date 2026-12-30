@@ -19,6 +19,7 @@ fn fills(cx: &mut TestAppContext, text: &str, mode: ThemeMode) -> [Option<Fill>;
             diff_font_size: None,
             journal_dir: None,
             watch_files: false,
+            write_queue: None,
         };
         triad_embed::init(options, cx);
         Theme::change(mode, None, cx);

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use gix::bstr::BString;
@@ -12,7 +12,7 @@ use gix::index::Entry;
 use gix::index::entry::{Flags, Mode, Stage, Stat};
 use gix::status::plumbing::index_as_worktree::traits::{CompareBlobs, FastEq, ReadData};
 use merge_content::{ByteLimit, LimitError};
-use vcs::VcsError;
+use vcs::{VcsError, WriteQueue, WriteTurn};
 
 use crate::{GitRepository, backend, git_path};
 
@@ -424,6 +424,7 @@ impl Changes<'_> {
         Ok(IndexSave {
             root: self.repo.root.clone(),
             limit: self.repo.limit,
+            write_queue: self.repo.write_queue.clone(),
             action: self.action,
             entries: Mutex::new(entries),
         })
@@ -743,16 +744,18 @@ fn known(
 pub struct IndexSave {
     root: Utf8PathBuf,
     limit: ByteLimit,
+    write_queue: Option<Arc<dyn WriteQueue>>,
     action: Action,
     entries: Mutex<BTreeMap<Utf8PathBuf, Known>>,
 }
 
 /// The index's lock, for a save that writes the working tree: until it drops, no program that
-/// takes the lock, as git does, changes the index.
-#[derive(Debug)]
+/// takes the lock, as git does, changes the index. It holds the turn of the write queue too.
 #[must_use = "the index is free once this drops"]
-pub struct IndexHold {
+pub struct IndexHold<'a> {
+    // The fields drop in this order: the index is free before the turn ends.
     _lock: gix::lock::File,
+    _turn: Option<Box<dyn WriteTurn + 'a>>,
 }
 
 impl IndexSave {
@@ -765,13 +768,14 @@ impl IndexSave {
     pub fn hold<'p>(
         &self,
         paths: impl IntoIterator<Item = &'p Utf8Path>,
-    ) -> Result<IndexHold, SelectError> {
+    ) -> Result<IndexHold<'_>, SelectError> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = self.write_queue.as_ref().map(|queue| queue.wait(self.root.as_std_path()));
         let repo = GitRepository::open(&self.root)?;
         let lock = repo.lock_index()?;
         let index = repo.fresh_index()?;
         paths.into_iter().try_for_each(|path| known(&entries, &index, path).map(drop))?;
-        Ok(IndexHold { _lock: lock })
+        Ok(IndexHold { _lock: lock, _turn: turn })
     }
 
     /// Make the index hold `picks`, all in one write. An entry already as picked is not
@@ -791,6 +795,7 @@ impl IndexSave {
     ) -> Result<(), E> {
         // A panic in another save leaves the last value written, which is still accurate.
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let _turn = self.write_queue.as_ref().map(|queue| queue.wait(self.root.as_std_path()));
         let repo =
             GitRepository::open(&self.root).map_err(SelectError::from)?.with_limit(self.limit);
         let lock = repo.lock_index().map_err(SelectError::from)?;

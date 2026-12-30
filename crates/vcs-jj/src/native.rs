@@ -342,6 +342,8 @@ impl JjRepository {
     /// before any write; [`VcsError::Backend`] when the repository or the working copy
     /// cannot be read or written.
     pub fn update_stale_working_copy(&mut self) -> Result<Freshness, VcsError> {
+        let queue = self.access.write_queue.clone();
+        let _turn = queue.as_ref().map(|queue| queue.wait(self.root.as_std_path()));
         let env = self.access.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, snapshot, .. } =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
@@ -899,7 +901,8 @@ impl JjRepository {
     /// rewrote, which must be mutable under `revsets`. In a colocated workspace jj's git
     /// import and export lock is held from before the snapshot loads the head operation
     /// until the checkout, as jj-cli holds it, so no jj command commits between the load and
-    /// the write. In each layout, an operation that another program publishes after the load
+    /// the write. The turn of the write queue is held for the same time and comes before the
+    /// lock. In each layout, an operation that another program publishes after the load
     /// stops the write with [`JjError::ChangedDuringWrite`].
     pub(crate) fn rewrite(
         &mut self,
@@ -918,13 +921,15 @@ impl JjRepository {
         dry_run: bool,
         mutate: impl FnOnce(&Self, &mut MutableRepo) -> Result<(Mutated, T), VcsError>,
     ) -> Result<(Rewrite, T), VcsError> {
+        let queue = self.access.write_queue.clone();
+        let _turn = queue.as_ref().map(|queue| queue.wait(self.root.as_std_path()));
         let env = self.access.config.clone().unwrap_or_else(config::ConfigEnv::from_process);
         let config::JjConfig { mut workspace, .. } =
             config::load(&env, self.root.as_std_path()).map_err(backend("reading jj's config"))?;
         let colocated =
             colocated_git(workspace.repo_loader().store(), workspace.workspace_root()).is_some();
         let git_lock = colocated.then(|| crate::lock_git_import_export(&workspace)).transpose()?;
-        self.take_snapshot(crate::SNAPSHOT_DESCRIPTION, true, None, git_lock.as_ref())?;
+        self.snapshot_in_turn(crate::SNAPSHOT_DESCRIPTION, true, None, git_lock.as_ref())?;
         // One store for the whole rewrite: the checkout compares trees by their store.
         self.set_repo(crate::head_repo(&workspace)?);
         let repo = std::sync::Arc::clone(&self.repo);

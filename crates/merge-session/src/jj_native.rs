@@ -293,7 +293,9 @@ pub fn split(
         VcsError::NotARepository(Utf8PathBuf::from(cwd.to_string_lossy().into_owned()))
     })?;
     let root = Utf8PathBuf::from_path_buf(found.root).map_err(VcsError::NotUtf8)?;
-    let mut repo = GitRepository::open(&root)?.with_limit(discovery.limit());
+    let mut repo = GitRepository::open(&root)?
+        .with_limit(discovery.limit())
+        .with_write_queue(discovery.write_queue());
     let relative = relative_to(&root, cwd, paths)?;
     Ok(repo.split(&SplitRequest { paths: &relative, ..*request })?)
 }

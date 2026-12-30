@@ -156,6 +156,7 @@ The types follow the model of jj (spec §1.2). A `Conflict` has n `sides` and n 
 - **Line origins** (spec §7.3): `annotate(path, commit) -> Annotation`, `describe(commit) -> LineOrigin`, `merge_candidates()`, `copy_candidates()`, `working_copy_id()`, `index_base()`, `commits(revset)`, `merge_base`, `parents(commit)`. Each backend tells which commits an input can come from. `merge-session` matches them by content.
 - **File history** (spec §6.1): `last_changes(path)` gives the latest commits that changed a file, `name_of(commit)` gives the shortest name of one commit in the syntax of the VCS, and `before(commit)` gives the revision that a commit changed. `diff --last-change` uses them.
 - **Writes:** `snapshot()` takes the working copy in. `record_save(path, resolved)` records a save. `conflict_save(path)` returns an optional shared `ConflictSave`, which keeps the conflict that a resolved save removes. `refresh()` reads at the newest state after it saves.
+- **Order of the writes:** a backend can hold a `WriteQueue` of the host. Each write waits for its turn there, before it takes a lock of the VCS and reads its targets. `merge_session::repository::Discovery` carries the queue to each repository that a run opens.
 
 `RevSpec` names a revision as the user typed it. It is one commit by ID, or more than one by ID as a merge in a set sequence (`Merge`, only for jj). `CommitId` wraps a hex ID. `VcsError` covers a missing repository, a path outside it, paths that are not UTF-8, a missing working copy, and `Backend { context, source }` for all errors that the library returns.
 
@@ -538,6 +539,7 @@ The library for another GPUI application, the host. [embedding.md](embedding.md)
 - `open` settles the form through `merge_cli::prepare`, as the command does. Then it calls `merge_app::open_form`. Both load off the UI thread.
 - `close` asks a window to close, through `merge_app::request_close`.
 - `End` gives the outcome, the reports and the problems to the callback of the host.
+- `Options::write_queue` goes through `merge_cli::prepare` into the `Discovery` of the request.
 - `init` calls `merge_app::init_embedded`, and fixes the language and the time offset.
 - `diff_view` decodes the two texts and finds their differences (`RevisionDiff::compare`) off the UI thread. Then `merge_app::diff_view` builds the panes for a panel of the host.
 - `examples/host.rs` is a host with two buttons.

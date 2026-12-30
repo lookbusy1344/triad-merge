@@ -4,8 +4,10 @@ mod annotation;
 pub mod split;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod write_queue;
 
 pub use annotation::{Annotation, Divergence, LineOrigin, OriginRun, Timestamp};
+pub use write_queue::{WriteQueue, WriteTurn};
 
 use std::borrow::Cow;
 use std::error::Error;
