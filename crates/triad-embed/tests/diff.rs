@@ -34,11 +34,16 @@ fn window(cx: &mut TestAppContext) -> AnyWindowHandle {
 }
 
 fn init(cx: &mut TestAppContext) {
+    init_with(None, cx);
+}
+
+fn init_with(diff_font_size: Option<f32>, cx: &mut TestAppContext) {
     let options = Options {
         settings_file: None,
         host_keys: &[],
         language: None,
         time_offset: LocalOffset::UTC,
+        diff_font_size,
         journal_dir: None,
         watch_files: false,
     };
@@ -84,6 +89,30 @@ fn the_panes_of_a_file_show_in_a_panel_of_the_host(cx: &mut TestAppContext) {
     assert!(shown[0].right() <= shown[1].left(), "{shown:?}");
     assert_eq!(shown[0].top(), shown[1].top());
     assert_eq!(cx.windows().len(), 1);
+}
+
+/// The height of a line of the panes, in a host with this text size for them.
+fn line_height(diff_font_size: Option<f32>, cx: &mut TestAppContext) -> f32 {
+    let host = window(cx);
+    init_with(diff_font_size, cx);
+    let view = load(cx, host, [Some(b"a\n"), Some(b"b\n")]).expect("the panes");
+    let diff = view.clone().downcast::<DiffWindow>().expect("the panes of a diff");
+    host.update(cx, |_, window, cx| {
+        let panel = cx.new(|_| Panel(view));
+        window.replace_root(cx, |window, cx| Root::new(panel, window, cx));
+        window.render_frame(cx);
+        let editor = diff.read(cx).editor(Side::Left).read(cx);
+        editor.line_height().expect("the pane is laid out").into()
+    })
+    .expect("a window")
+}
+
+/// The settings file has no `font-size`, so its value is 10.
+#[gpui_kit::test]
+fn the_host_sets_the_text_size_of_the_panes(cx: &mut TestAppContext) {
+    let default = line_height(None, cx);
+    let double = line_height(Some(20.), cx);
+    assert!((double - 2. * default).abs() < f32::EPSILON, "{default} and {double}");
 }
 
 /// The user moves through a list of the host with the keys while the diffs load.

@@ -67,6 +67,8 @@ pub struct Options {
     pub language: Option<UiLanguage>,
     /// The offset from UTC that the windows show times at.
     pub time_offset: LocalOffset,
+    /// The text size of the panes of [`diff_view`]; none for the one of the settings file.
+    pub diff_font_size: Option<f32>,
     /// The directory of the recovery journals of merges and selections; none for no journal.
     /// [`Options::default`] gives the directory that the `triad-merge` command uses.
     pub journal_dir: Option<PathBuf>,
@@ -82,6 +84,7 @@ impl Default for Options {
             host_keys: &[],
             language: None,
             time_offset: LocalOffset::system(),
+            diff_font_size: None,
             journal_dir: merge_session::journal_dir(),
             watch_files: true,
         }
@@ -95,6 +98,7 @@ struct Host {
     ignored_keys: &'static [&'static str],
     watching: Watching,
     journal_dir: Option<PathBuf>,
+    diff_font_size: Option<f32>,
 }
 
 impl Global for Host {}
@@ -103,8 +107,15 @@ impl Global for Host {}
 /// menus, the theme and the keys of the host stay. The language and the time offset stay fixed
 /// for the process, and the text of the `gpui-component` controls takes the language too.
 pub fn init(options: Options, cx: &mut App) {
-    let Options { settings_file, host_keys, language, time_offset, journal_dir, watch_files } =
-        options;
+    let Options {
+        settings_file,
+        host_keys,
+        language,
+        time_offset,
+        diff_font_size,
+        journal_dir,
+        watch_files,
+    } = options;
     let (settings, _) = read_settings(settings_file.as_ref(), host_keys);
     let system = sys_locale::get_locale();
     merge_app::set_language(language.unwrap_or(settings.ui_language), system.as_deref());
@@ -112,7 +123,13 @@ pub fn init(options: Options, cx: &mut App) {
     merge_app::init_embedded(&settings.key_bindings, cx);
     merge_app::install_id_colours(&settings.colours, cx);
     let watching = if watch_files { Watching::On } else { Watching::Off };
-    cx.set_global(Host { settings_file, ignored_keys: host_keys, watching, journal_dir });
+    cx.set_global(Host {
+        settings_file,
+        ignored_keys: host_keys,
+        watching,
+        journal_dir,
+        diff_font_size,
+    });
 }
 
 /// The settings in `file`, and the lines of it that have no use. The lines of the host have one.
@@ -206,7 +223,7 @@ pub fn open(
     on_end: impl FnOnce(End, &mut App) + 'static,
     cx: &mut App,
 ) -> Task<Result<Option<AnyWindowHandle>, OpenError>> {
-    let Some(Host { settings_file, ignored_keys, watching, journal_dir }) =
+    let Some(Host { settings_file, ignored_keys, watching, journal_dir, .. }) =
         cx.try_global::<Host>().cloned()
     else {
         return Task::ready(Err(OpenError::NotInitialised));

@@ -43,11 +43,14 @@ pub fn diff_view(
     window: &mut Window,
     cx: &mut App,
 ) -> Task<Result<AnyView, DiffError>> {
-    let Some(Host { settings_file, ignored_keys, .. }) = cx.try_global::<Host>().cloned() else {
+    let Some(Host { settings_file, ignored_keys, diff_font_size, .. }) =
+        cx.try_global::<Host>().cloned()
+    else {
         return Task::ready(Err(DiffError::NotInitialised));
     };
     let loading = cx.background_spawn(async move {
-        let (settings, _) = read_settings(settings_file.as_ref(), ignored_keys);
+        let (mut settings, _) = read_settings(settings_file.as_ref(), ignored_keys);
+        settings.font_size = diff_font_size.unwrap_or(settings.font_size);
         let FileDiff { path, titles, bytes: [left, right] } = diff;
         let decode = |side: Option<Vec<u8>>| side.map(Text::decode).transpose();
         let texts = [decode(left)?, decode(right)?];

@@ -19,6 +19,7 @@ fn options() -> Options {
         host_keys: &[],
         language: None,
         time_offset: LocalOffset::UTC,
+        diff_font_size: None,
         journal_dir: None,
         watch_files: false,
     }

@@ -90,7 +90,7 @@ let panes = triad_embed::diff_view(diff, window, cx);
 - The task gives an `AnyView` for this window. Build a new one for each file, and drop the old one.
 - The task gives `DiffError::Decode` for a binary file.
 - The focus stays in the host. The panes take it when the user clicks in them.
-- The panes use the settings of triad for the font, the colours and the unchanged regions.
+- The panes use the settings of triad for the font, the colours and the unchanged regions. `Options::diff_font_size` gives them a text size of their own.
 
 ## Use the buttons of triad
 
