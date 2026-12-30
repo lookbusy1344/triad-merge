@@ -32,7 +32,7 @@ pub enum DiffError {
 
 /// The panes of `diff` side by side and read-only, without a toolbar or a status bar. The host
 /// puts the view in a panel of `window`, and builds a new one for each file. The text decodes
-/// off the UI thread. A drop of the task stops the work.
+/// and the differences are found off the UI thread. A drop of the task stops the work.
 ///
 /// # Errors
 ///
@@ -51,7 +51,8 @@ pub fn diff_view(
         let FileDiff { path, titles, bytes: [left, right] } = diff;
         let decode = |side: Option<Vec<u8>>| side.map(Text::decode).transpose();
         let texts = [decode(left)?, decode(right)?];
-        Ok::<_, DecodeError>((RevisionDiff { path, titles, texts }, settings))
+        let compared = RevisionDiff { path, titles, texts }.compare(&settings);
+        Ok::<_, DecodeError>((compared, settings))
     });
     window.spawn(cx, async move |cx| {
         let (diff, settings) = loading.await?;

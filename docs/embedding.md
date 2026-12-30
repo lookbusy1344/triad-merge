@@ -84,6 +84,7 @@ let panes = triad_embed::diff_view(diff, window, cx);
 
 - The host reads the bytes. `None` is a side where the revision does not have the file.
 - The path names the language of the syntax colours.
+- triad finds the differences off the UI thread, so a large file does not stop the window of the host.
 - The task gives an `AnyView` for this window. Build a new one for each file, and drop the old one.
 - The task gives `DiffError::Decode` for a binary file.
 - The focus stays in the host. The panes take it when the user clicks in them.

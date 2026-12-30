@@ -737,6 +737,27 @@ pub fn open(
     })
 }
 
+/// Two files with their differences, which a view of them starts from.
+#[derive(Debug)]
+pub(crate) struct Compared {
+    files: [DiffFile; 2],
+    doc: DiffDocument,
+    /// Whether each side holds a conflict's first marker.
+    markers: [bool; 2],
+}
+
+impl Compared {
+    /// Compare `files`. The cost grows with their size, so large files belong off the UI thread.
+    pub(crate) fn new(mut files: [DiffFile; 2], options: DiffOptions) -> Self {
+        let [left, right] = &mut files;
+        share_fallback(&mut [&mut left.text, &mut right.text]);
+        let [left, right] = files.each_ref().map(|file| &file.text);
+        let doc = DiffDocument::new(left, right, options);
+        let markers = held_markers([left, right]);
+        Self { files, doc, markers }
+    }
+}
+
 /// The diff window's view on `left` and `right`, built in `window`, on its first difference.
 pub(crate) fn build(
     left: DiffFile,
@@ -746,7 +767,19 @@ pub(crate) fn build(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DiffWindow> {
-    let view = cx.new(|cx| DiffWindow::new([left, right], settings, finish, window, cx));
+    let compared = Compared::new([left, right], settings.options.clone());
+    build_compared(compared, settings, finish, window, cx)
+}
+
+/// [`build`] on files that are compared already, under the options of `settings`.
+pub(crate) fn build_compared(
+    compared: Compared,
+    settings: &DiffSettings,
+    finish: Finish,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<DiffWindow> {
+    let view = cx.new(|cx| DiffWindow::new(compared, settings, finish, window, cx));
     view.update(cx, |this, cx| {
         // Also records each pane's filler rows, which the edge bar marks.
         this.set_spacers(cx);
@@ -842,16 +875,14 @@ impl DiffWindow {
     }
 
     fn new(
-        mut files: [DiffFile; 2],
+        compared: Compared,
         settings: &DiffSettings,
         finish: Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let [left, right] = &mut files;
-        share_fallback(&mut [&mut left.text, &mut right.text]);
+        let Compared { files, doc, markers } = compared;
         let [left, right] = &files;
-        let doc = DiffDocument::new(&left.text, &right.text, settings.options.clone());
         Self::load_marks(doc.marking(), window, cx);
         if let Some(lookup) = settings.origins.clone() {
             // Texts share their content, so the copies are O(1).
@@ -878,7 +909,7 @@ impl DiffWindow {
             host_marks: settings.chrome == Chrome::Embedded,
             lookalikes: lookalike_frames::marking(settings.lookalikes.shown(), language),
         };
-        let resolving = Resolving::new(settings, [&left.text, &right.text]);
+        let resolving = Resolving::new(settings, markers);
         let mut subscriptions = Vec::with_capacity(SIDES.len());
         let sides = files.each_ref().map(|file| DiffSide {
             path: file.origin.path().map(Path::to_path_buf),

@@ -88,7 +88,7 @@ use gpui_kit::{
 pub use assets::AppAssets;
 pub use button::{default_action, outlined};
 pub use closing::request_close;
-pub use form::{FormError, RevisionDiff, diff_view, open_form};
+pub use form::{ComparedDiff, FormError, RevisionDiff, diff_view, open_form};
 pub use id_chip::{CopyIds, chip_id, install as install_id_colours, short_id_chip};
 pub use menu_bar::window_top;
 use merge_config::keybind::{KeyAction, KeyBindings};

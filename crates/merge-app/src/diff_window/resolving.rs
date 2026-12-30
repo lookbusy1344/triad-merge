@@ -179,10 +179,10 @@ pub(super) struct Resolving {
 }
 
 impl Resolving {
-    pub(super) fn new(settings: &DiffSettings, texts: [&Text; 2]) -> Self {
+    pub(super) fn new(settings: &DiffSettings, markers: [bool; 2]) -> Self {
         Self {
             help: settings.conflict_help.clone(),
-            markers: held_markers(texts),
+            markers,
             merging: Child::Idle,
             failed: settings.failed.clone(),
             merge_view: None,

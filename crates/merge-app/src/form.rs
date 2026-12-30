@@ -35,8 +35,8 @@ use crate::absorb_window::{self, AbsorbStart, Handed};
 use crate::conflict_view::Opened;
 use crate::converge_window::{self, ConvergeStart};
 use crate::diff_window::{
-    Chrome, ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource, Origin,
-    Resolver,
+    Chrome, Compared, ConflictHelp, ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource,
+    Origin, Resolver,
 };
 use crate::dir_window::{self, DirStart, Source};
 use crate::evolog_window::{self, EvologStart};
@@ -882,21 +882,42 @@ pub struct RevisionDiff {
     pub texts: [Option<Text>; 2],
 }
 
+/// A [`RevisionDiff`] with its differences, ready for [`diff_view`].
+#[derive(Debug)]
+pub struct ComparedDiff {
+    path: String,
+    compared: Compared,
+}
+
+impl RevisionDiff {
+    /// Find the differences under `settings`. The cost grows with the size of the texts, so call
+    /// it off the UI thread.
+    #[must_use]
+    pub fn compare(self, settings: &Stored) -> ComparedDiff {
+        let Self { path, titles, texts: [left, right] } = self;
+        let side = |title: String, text| match text {
+            Some(text) => DiffFile::revision(text, title),
+            None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&title)),
+        };
+        let [left_title, right_title] = titles;
+        let files = [side(left_title, left), side(right_title, right)];
+        ComparedDiff {
+            path,
+            compared: Compared::new(files, window_settings(settings).diff_options),
+        }
+    }
+}
+
 /// The panes of `diff` side by side, without the menus, toolbar and status bar of a window.
-/// Both sides are read-only. The focus stays where it is in the window.
+/// Both sides are read-only. The focus stays where it is in the window. `settings` are those that
+/// `diff` was compared under.
 pub fn diff_view(
-    diff: RevisionDiff,
+    diff: ComparedDiff,
     settings: &Stored,
     window: &mut gpui_kit::Window,
     cx: &mut App,
 ) -> AnyView {
-    let RevisionDiff { path, titles, texts } = diff;
-    let side = |title: String, text| match text {
-        Some(text) => DiffFile::revision(text, title),
-        None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&title)),
-    };
-    let ([left_title, right_title], [left, right]) = (titles, texts);
-    let (left, right) = (side(left_title, left), side(right_title, right));
+    let ComparedDiff { path, compared } = diff;
     let base = window_settings(settings);
     let settings = DiffSettings {
         watch: false,
@@ -905,7 +926,8 @@ pub fn diff_view(
         ..diff_settings(Some(path), base.diff_options.clone(), base, None, Some(RepoKind::Jj))
     };
     let focused = window.focused(cx);
-    let view = crate::diff_window::build(left, right, &settings, Finish::of_part(), window, cx);
+    let view =
+        crate::diff_window::build_compared(compared, &settings, Finish::of_part(), window, cx);
     // The view takes the focus to put the caret on its first difference.
     match focused {
         Some(focused) => focused.focus(window, cx),
