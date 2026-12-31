@@ -15,8 +15,11 @@ set -m
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 readonly PRE_PUSH="$ROOT/script/pre-push"
-# How long a case waits for pre-push to reach the stub before it fails.
+# How long a case waits for pre-push to reach the stub, and then to end, before it fails.
 readonly WAIT_SECONDS=30
+# A shell without job control starts a background script with SIGINT ignored, and bash cannot trap
+# a signal that is ignored at its start. This gives SIGINT its default action, as a terminal does.
+readonly WITH_SIGINT=(perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "exec: $!"')
 readonly SIGNAL_EXIT_BASE=128
 readonly SIGHUP_NUMBER=1
 readonly SIGINT_NUMBER=2
@@ -64,7 +67,7 @@ run_case() {
   exec 3<>"$dir/ready"
   # exec, so $! is pre-push itself and `wait` sees its trap finish.
   (cd "$dir/repo" && TMPDIR="$dir/tmp" STUB_MODE=$mode STUB_READY="$dir/ready" \
-    STUB_RELEASE="$dir/release" exec script/pre-push >"$dir/log" 2>&1) &
+    STUB_RELEASE="$dir/release" exec "${WITH_SIGINT[@]}" script/pre-push >"$dir/log" 2>&1) &
   local pid=$!
   if [[ $signal != none ]]; then
     if ! read -r -t "$WAIT_SECONDS" <&3; then
@@ -75,8 +78,13 @@ run_case() {
     fi
   fi
   exec 3<&-
+  # A pre-push that ignores its signal ends here, and the case fails with the status of SIGKILL.
+  (sleep "$WAIT_SECONDS" && kill -KILL -- "-$pid") 2>/dev/null &
+  local limit=$!
   local status=0
   wait "$pid" || status=$?
+  kill -- "-$limit" 2>/dev/null || true
+  wait "$limit" 2>/dev/null || true
   local left
   left=$(ls -A "$dir/tmp")
   if [[ $status -ne $expected ]]; then
