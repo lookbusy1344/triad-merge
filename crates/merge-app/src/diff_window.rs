@@ -741,7 +741,7 @@ pub fn open(
     crate::apply_theme(settings.theme, &settings.colours, cx);
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
-        ..crate::menu_bar::window_options()
+        ..crate::menu_bar::window_options(cx)
     };
     crate::window::open_window(options, &finish.clone(), cx, move |window, cx| {
         let view = build(left, right, &settings, finish, window, cx);

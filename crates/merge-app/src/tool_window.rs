@@ -55,7 +55,7 @@ pub(crate) fn open<V: Render>(
     crate::apply_theme(theme, &colours, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
-        ..menu_bar::window_options()
+        ..menu_bar::window_options(cx)
     };
     crate::window::open_window(options, finish, cx, move |window, cx| {
         if let Some(title) = title {

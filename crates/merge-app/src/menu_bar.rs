@@ -1,30 +1,49 @@
 //! The in-window menu bar of Linux and Windows (spec §2.2). macOS shows the same menus in
 //! the global bar.
 
+use std::sync::Arc;
+
 use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{ActiveTheme as _, GlobalState, TitleBar, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, Hsla, IntoElement, Menu, ParentElement as _, Pixels,
-    Stateful, Styled as _, Window, WindowOptions, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, Entity, Global, Hsla, IntoElement, Menu, ParentElement as _,
+    Pixels, Stateful, Styled as _, Window, WindowOptions, prelude::FluentBuilder as _, px,
 };
+use image::RgbaImage;
 
 use crate::{Cancel, ViewTicks, logo, pick_list, strings, toolbar};
 
 pub(crate) const IN_WINDOW: bool = !cfg!(target_os = "macos");
 
 /// The window options of a window that draws its own title bar: a merge, diff or tool window.
-pub(crate) fn window_options() -> WindowOptions {
-    named(TitleBar::window_options())
+pub(crate) fn window_options(cx: &App) -> WindowOptions {
+    named(TitleBar::window_options(), cx)
 }
 
 /// The window options of a window with the title bar of the system: a dialog.
-pub(crate) fn plain_options() -> WindowOptions {
-    named(WindowOptions::default())
+pub(crate) fn plain_options(cx: &App) -> WindowOptions {
+    named(WindowOptions::default(), cx)
 }
 
-/// `options` with the name and icon that a Linux desktop shows for the window.
-fn named(options: WindowOptions) -> WindowOptions {
-    WindowOptions { app_id: Some(strings::PROGRAM.to_owned()), icon: Some(logo::icon()), ..options }
+/// The application that a Linux desktop puts the windows under.
+#[derive(Debug, Clone)]
+pub struct Identity {
+    /// The name of its desktop entry, without `.desktop`.
+    pub app_id: String,
+    /// The icon of the windows on X11.
+    pub icon: Arc<RgbaImage>,
+}
+
+impl Global for Identity {}
+
+/// `options` with the name and icon that a Linux desktop shows for the window: those of the host,
+/// if it gives them.
+fn named(options: WindowOptions, cx: &App) -> WindowOptions {
+    let Identity { app_id, icon } = cx
+        .try_global::<Identity>()
+        .cloned()
+        .unwrap_or_else(|| Identity { app_id: strings::PROGRAM.to_owned(), icon: logo::icon() });
+    WindowOptions { app_id: Some(app_id), icon: Some(icon), ..options }
 }
 
 /// Give the in-window bars their menus. A bar reads them when it is built.
@@ -144,6 +163,8 @@ pub fn window_top(
 mod tests {
     use gpui_kit::px;
 
+    use gpui_kit::TestAppContext;
+
     use super::*;
 
     /// The name of `packaging/linux/triad-merge.desktop`, which a desktop matches to the window.
@@ -151,16 +172,32 @@ mod tests {
     /// The fill of the stem in `images/triad-icon.svg`, opaque.
     const STEM_GREEN: [u8; 4] = [0x00, 0xB1, 0x40, 0xFF];
 
-    #[test]
-    fn every_window_names_the_desktop_entry() {
-        assert_eq!(window_options().app_id.as_deref(), Some(DESKTOP_ENTRY));
-        assert_eq!(plain_options().app_id.as_deref(), Some(DESKTOP_ENTRY));
+    fn options(cx: &mut TestAppContext) -> [WindowOptions; 2] {
+        cx.update(|cx| [window_options(cx), plain_options(cx)])
+    }
+
+    #[gpui_kit::test]
+    fn every_window_names_the_desktop_entry(cx: &mut TestAppContext) {
+        for options in options(cx) {
+            assert_eq!(options.app_id.as_deref(), Some(DESKTOP_ENTRY));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn every_window_in_a_host_has_the_identity_of_the_host(cx: &mut TestAppContext) {
+        let icon = Arc::new(RgbaImage::new(1, 1));
+        let identity = Identity { app_id: "host".to_owned(), icon: Arc::clone(&icon) };
+        cx.update(|cx| cx.set_global(identity));
+        for options in options(cx) {
+            assert_eq!(options.app_id.as_deref(), Some("host"));
+            assert!(options.icon.is_some_and(|shown| Arc::ptr_eq(&shown, &icon)));
+        }
     }
 
     /// X11 takes the icon from the window. The stem of the mark is at the centre of the icon.
-    #[test]
-    fn every_window_carries_the_app_icon() {
-        for options in [window_options(), plain_options()] {
+    #[gpui_kit::test]
+    fn every_window_carries_the_app_icon(cx: &mut TestAppContext) {
+        for options in options(cx) {
             let icon = options.icon.expect("an icon");
             assert_eq!(icon.dimensions(), (128, 128));
             assert_eq!(icon.get_pixel(64, 80).0, STEM_GREEN);
@@ -169,9 +206,9 @@ mod tests {
 
     /// Zed's title bar: the system's is hidden, the traffic lights sit 9 px in from the top
     /// left, and the app moves the window.
-    #[test]
-    fn a_window_with_a_toolbar_draws_its_own_title_bar() {
-        let options = window_options();
+    #[gpui_kit::test]
+    fn a_window_with_a_toolbar_draws_its_own_title_bar(cx: &mut TestAppContext) {
+        let options = cx.update(|cx| window_options(cx));
         let titlebar = options.titlebar.expect("title bar options");
         assert!(titlebar.appears_transparent);
         assert_eq!(titlebar.traffic_light_position, Some(gpui_kit::point(px(9.), px(9.))));

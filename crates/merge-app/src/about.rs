@@ -65,7 +65,7 @@ fn open(cx: &mut App) -> Opening<AboutWindow> {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, content, cx))),
         is_resizable: false,
         is_minimizable: false,
-        ..crate::menu_bar::plain_options()
+        ..crate::menu_bar::plain_options(cx)
     };
     crate::window::open_unowned_window(options, cx, move |window, cx| {
         window.set_window_title(&strings::about_title());

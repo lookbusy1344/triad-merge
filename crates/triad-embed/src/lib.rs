@@ -30,6 +30,8 @@ pub use diff::{DiffError, DiffPanes, DiffStep, FileDiff, diff_view};
 pub use gpui_kit;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task};
 pub use merge_app::AppAssets as Assets;
+/// The name and icon of [`Options::identity`].
+pub use merge_app::Identity;
 /// The key context of the panes of a diff, for the keys that the host binds there.
 pub use merge_app::diff_window::PANE_CONTEXT as DIFF_PANE_CONTEXT;
 /// The chip that the triad windows show a change ID or a commit ID on. Its colours are the
@@ -83,6 +85,8 @@ pub struct Options {
     pub watch_files: bool,
     /// Where each write to a repository waits for its turn; none to write immediately.
     pub write_queue: Option<Arc<dyn WriteQueue>>,
+    /// The application that a Linux desktop puts the windows under; none for triad.
+    pub identity: Option<Identity>,
 }
 
 impl Default for Options {
@@ -97,6 +101,7 @@ impl Default for Options {
             journal_dir: merge_session::journal_dir(),
             watch_files: true,
             write_queue: None,
+            identity: None,
         }
     }
 }
@@ -127,7 +132,11 @@ pub fn init(options: Options, cx: &mut App) {
         journal_dir,
         watch_files,
         write_queue,
+        identity,
     } = options;
+    if let Some(identity) = identity {
+        cx.set_global(identity);
+    }
     let (settings, _) = read_settings(settings_file.as_ref(), host_keys);
     let system = sys_locale::get_locale();
     merge_app::set_language(language.unwrap_or(settings.ui_language), system.as_deref());

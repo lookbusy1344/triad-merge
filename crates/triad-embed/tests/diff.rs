@@ -52,6 +52,7 @@ fn init_with(diff_font_size: Option<f32>, cx: &mut TestAppContext) {
         journal_dir: None,
         watch_files: false,
         write_queue: None,
+        identity: None,
     };
     cx.update(|cx| triad_embed::init(options, cx));
 }

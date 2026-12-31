@@ -38,6 +38,8 @@ The windows read the config file of the user. `Options::settings_file` names a d
 
 The windows keep their recovery journals in the directory that the `triad-merge` command uses. `Options::journal_dir` names a different directory. With none, the windows keep no journal, and a crash loses the unsaved work. In its tests, a host must name a temporary directory or none. The journals of the tests then stay out of the directory of the user.
 
+A Linux desktop groups the windows of an application by its ID, and shows its icon. `Options::identity` gives the ID of the desktop entry of the host, and the icon. With none, the desktop shows the windows as triad.
+
 A host can keep its own settings in the same file. `Options::host_keys` names their keys, and the windows then do not report them as unknown. The host reads the file with `merge_config::config::parse`. `settings::number_in` and `settings::themed_colour_in` read a number and a colour as triad does. `triad_embed::open_in_editor` opens the file in the default text editor.
 
 ## Open a window

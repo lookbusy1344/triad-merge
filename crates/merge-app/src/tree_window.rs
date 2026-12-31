@@ -285,7 +285,7 @@ pub fn start(start: TreeStart, finish: Finish, cx: &mut App) -> Opening<TreeWind
     };
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
-        ..crate::menu_bar::window_options()
+        ..crate::menu_bar::window_options(cx)
     };
     open_window(options, &finish.clone(), cx, move |window, cx| {
         window.set_window_title(&title);

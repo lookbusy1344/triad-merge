@@ -252,7 +252,7 @@ pub fn open(
             size(WINDOW_WIDTH, WINDOW_HEIGHT),
             cx,
         ))),
-        ..crate::menu_bar::plain_options()
+        ..crate::menu_bar::plain_options(cx)
     };
     crate::window::open_window(options, &finish.clone(), cx, move |window, cx| {
         window.set_window_title(&strings::open_title(Mode::default()));

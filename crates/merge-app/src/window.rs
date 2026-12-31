@@ -1007,7 +1007,7 @@ pub fn open(
         Err(error) => return Task::ready(Err(error.into())),
     };
     let options =
-        WindowOptions { window_bounds: Some(window_bounds), ..crate::menu_bar::window_options() };
+        WindowOptions { window_bounds: Some(window_bounds), ..crate::menu_bar::window_options(cx) };
     open_window(options, &finish.clone(), cx, move |window, cx| {
         let view = cx.new(|cx| MergeWindow::new(doc, panes, rows, &settings, finish, window, cx));
         show(&view, window, cx);

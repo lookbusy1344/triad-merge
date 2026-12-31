@@ -23,6 +23,7 @@ fn options() -> Options {
         journal_dir: None,
         watch_files: false,
         write_queue: None,
+        identity: None,
     }
 }
 
