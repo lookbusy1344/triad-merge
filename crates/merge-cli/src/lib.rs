@@ -400,7 +400,7 @@ pub enum Settled {
 /// Settle `window` for a caller that opens it in its own process, as a run of the command in
 /// `cwd` does: the repository, the semantics of a merge, and the first listing. It blocks on
 /// files and repositories. Each write to a repository, now and in the window, waits for its
-/// turn in `write_queue`.
+/// turn in `write_queue`. With `ignores_immutable`, a write can change immutable jj commits.
 ///
 /// # Errors
 ///
@@ -411,10 +411,13 @@ pub fn prepare(
     settings_errors: Vec<String>,
     cwd: Option<PathBuf>,
     write_queue: Option<Arc<dyn WriteQueue>>,
+    ignores_immutable: bool,
 ) -> Result<Settled, CliError> {
     let env = Env::from_process();
-    let discovery =
-        Discovery::from_env(&env).with_limit(settings.max_file_size).with_write_queue(write_queue);
+    let discovery = Discovery::from_env(&env)
+        .with_limit(settings.max_file_size)
+        .with_write_queue(write_queue)
+        .ignoring_immutable(ignores_immutable);
     let run = Run { env: &env, discovery: &discovery, reader: Reader::Program };
     let mut stdout = Vec::new();
     let prepared = prepare_window(window, &settings, cwd.as_deref(), run, &mut stdout)?;

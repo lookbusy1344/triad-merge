@@ -68,6 +68,20 @@ let opening = triad_embed::open(split, |end, cx| reload_graph(end, cx), cx);
 - The callback runs one time, after the last window of the request closes and the last write is done. `End` holds the outcome, the reports and the problems.
 - Files and repositories load off the UI thread.
 
+### Change immutable commits
+
+The windows refuse to change an immutable jj commit. Call `ignore_immutable()` on a split, an absorb or a selection of changes to let the window change it, as `jj --ignore-immutable` does:
+
+```rust
+let into = format!("ancestors({commit}, 100)");
+let absorb = Request::absorb(repository, Some(commit), Some(into)).ignore_immutable();
+```
+
+- The root commit never changes.
+- An absorb goes into the commits of `mutable()` by default, also with this option. Give it a revset that has the immutable commits. The window lists each commit of the revset, so give a revset with a limit.
+- The window does not tell that a commit is immutable. The host asks the user before it opens the window.
+- The option has no effect on the other requests.
+
 ### Show a diff that changes no file
 
 `Request::diff`, `Request::changes` and `Request::diff_file` open the files on disk for the user to edit. Call `read_only()` on the request to stop this:

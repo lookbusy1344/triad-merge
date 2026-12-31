@@ -382,3 +382,19 @@ fn an_immutable_commit_and_the_source_itself_are_refused() {
     let error = open(&fixture).parts(&low.commit, Some("root()"), &[]).expect_err("a refusal");
     assert!(matches!(error, VcsError::Immutable(_)), "{error}");
 }
+
+#[test]
+fn an_immutable_commit_gives_its_changes_only_with_the_option() {
+    let Line { fixture, low, high } = line();
+    fixture.set_tag("v1", &high);
+    let error = open(&fixture).parts(&high.commit, Some(&low.commit), &[]).expect_err("a refusal");
+    assert!(matches!(error, VcsError::Immutable(_)), "{error}");
+    let access = Access { ignores_immutable: true, ..crate::access() };
+    let mut repo =
+        JjRepository::discover_with(fixture.root(), access).expect("the repository opens");
+    let root = repo.parts(&low.commit, Some("root()"), &[]).expect_err("a refusal");
+    assert!(matches!(root, VcsError::Immutable(_)), "{root}");
+    let parts = repo.parts(&high.commit, Some(&low.commit), &[]).expect("the changes");
+    repo.write_parts(&parts, &[(path("a.txt"), file(FIRST))]).expect("the write");
+    assert_eq!(text(&fixture, &low, "a.txt"), Some(string(FIRST)));
+}

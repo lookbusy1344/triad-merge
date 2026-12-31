@@ -370,6 +370,29 @@ fn a_destination_whose_change_is_divergent_is_marked() {
 }
 
 #[test]
+fn an_immutable_commit_takes_its_lines_only_with_the_option() {
+    let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");
+    fixture.set_tag("v1", &two);
+    let access = vcs_jj::Access { ignores_immutable: true, ..crate::access() };
+    let mut repo =
+        JjRepository::discover_with(fixture.root(), access).expect("the repository opens");
+    let request = AbsorbRequest { apply: true, ..AbsorbRequest::default() };
+    let absorbed = repo.absorb(&request).expect("the hunks are listed");
+    // The default commits are those of `mutable()`, as in jj.
+    assert!(!absorbed.rewrite.written);
+    let absorbed =
+        repo.absorb(&AbsorbRequest { into: Some("all()"), ..request }).expect("the hunks move");
+    assert!(absorbed.rewrite.written);
+    let destinations: Vec<&str> = absorbed.destinations.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(destinations, [two.commit.as_str(), one.commit.as_str()]);
+    assert_eq!(
+        fixture.held_in(&fixture.latest(&one), "a.txt"),
+        Held::File(b"1\n2\nTHREE\n4\n5\n".to_vec())
+    );
+    assert_eq!(fixture.held_in(&fixture.latest(&two), "b.txt"), Held::File(b"x\nY\nz\n".to_vec()));
+}
+
+#[test]
 fn an_immutable_commit_in_into_takes_no_hunk() {
     // The tag makes `one` immutable; `--into` names every commit.
     let (fixture, one, two) = stack(b"1\n2\nTHREE\n4\n5\n", b"x\nY\nz\n");

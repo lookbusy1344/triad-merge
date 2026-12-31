@@ -18,6 +18,7 @@ pub struct Request {
     form: Form,
     title: Option<String>,
     read_only: bool,
+    ignores_immutable: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -29,18 +30,24 @@ enum Form {
     Resolve { path: Option<PathBuf>, rev: Option<String> },
     Stack { revset: Option<String> },
     Split { rev: Option<String> },
-    Absorb { from: Option<String> },
+    Absorb { from: Option<String>, into: Option<String> },
     Converge { revset: Option<String> },
     Select(SelectParts),
 }
 
 impl Request {
     fn on_files(form: Form) -> Self {
-        Self { dir: None, form, title: None, read_only: false }
+        Self { dir: None, form, title: None, read_only: false, ignores_immutable: false }
     }
 
     fn in_repository(dir: impl Into<PathBuf>, form: Form) -> Self {
-        Self { dir: Some(dir.into()), form, title: None, read_only: false }
+        Self {
+            dir: Some(dir.into()),
+            form,
+            title: None,
+            read_only: false,
+            ignores_immutable: false,
+        }
     }
 
     /// The merge of `left` and `right`, which come from `base`. A save writes `output`.
@@ -107,11 +114,11 @@ impl Request {
         Self::in_repository(dir, Form::Split { rev })
     }
 
-    /// The move of the changes in the jj commit `from` into its ancestors. Without `from`, of
-    /// those in `@`.
+    /// The move of the changes in the jj commit `from` into its ancestors in the revset `into`.
+    /// Without `from`, of those in `@`. Without `into`, into those in `mutable()`.
     #[must_use]
-    pub fn absorb(dir: impl Into<PathBuf>, from: Option<String>) -> Self {
-        Self::in_repository(dir, Form::Absorb { from })
+    pub fn absorb(dir: impl Into<PathBuf>, from: Option<String>, into: Option<String>) -> Self {
+        Self::in_repository(dir, Form::Absorb { from, into })
     }
 
     /// The divergent jj changes in `revset`, each with the one commit that replaces its copies.
@@ -162,6 +169,21 @@ impl Request {
         Self { read_only: true, ..self }
     }
 
+    /// The window can change immutable jj commits, as a command with `--ignore-immutable` does. The
+    /// root commit never changes. For [`Self::split`], [`Self::absorb`], [`Self::move_changes`]
+    /// and [`Self::restore_changes`]. The option has no effect on the other requests. The window
+    /// does not ask about this, so the host asks the user first.
+    #[must_use]
+    pub fn ignore_immutable(self) -> Self {
+        Self { ignores_immutable: true, ..self }
+    }
+
+    /// Whether the window can change immutable commits.
+    pub(crate) fn ignores_immutable(&self) -> bool {
+        self.ignores_immutable
+            && matches!(self.form, Form::Split { .. } | Form::Absorb { .. } | Form::Select(_))
+    }
+
     /// Whether [`Self::read_only`] is set for a window that writes.
     pub(crate) fn refuses_read_only(&self) -> bool {
         self.read_only
@@ -179,7 +201,7 @@ impl Request {
 
     /// The form of this request, with the options of `settings`.
     pub(crate) fn window(self, settings: &Settings) -> Window {
-        let Self { dir, form, title, read_only } = self;
+        let Self { dir, form, title, read_only, ignores_immutable: _ } = self;
         let options = || DiffFlags::default().merge_options(settings, &MergeOptions::default());
         match form {
             Form::Merge { files, output } => Window::Merge(Merge {
@@ -227,8 +249,8 @@ impl Request {
             }),
             Form::Stack { revset } => Window::Stack(Stack { revset, options: options() }),
             Form::Split { rev } => Window::Split(Split { rev, paths: Vec::new(), review: None }),
-            Form::Absorb { from } => {
-                Window::Absorb(Absorb { paths: Vec::new(), into: None, from, review: None })
+            Form::Absorb { from, into } => {
+                Window::Absorb(Absorb { paths: Vec::new(), into, from, review: None })
             }
             Form::Select(select) => Window::SelectParts(select),
             Form::Converge { revset } => Window::Converge(Converge {

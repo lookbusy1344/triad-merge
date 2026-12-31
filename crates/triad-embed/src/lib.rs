@@ -256,7 +256,9 @@ pub fn open(
     let settling = cx.background_spawn(async move {
         let (settings, errors) = read_settings(settings_file.as_ref(), ignored_keys);
         let dir = request.dir.clone();
-        merge_cli::prepare(request.window(&settings), settings, errors, dir, write_queue)
+        let ignores_immutable = request.ignores_immutable();
+        let window = request.window(&settings);
+        merge_cli::prepare(window, settings, errors, dir, write_queue, ignores_immutable)
     });
     cx.spawn(async move |cx| {
         let form = match settling.await? {

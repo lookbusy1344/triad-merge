@@ -909,6 +909,29 @@ mod jj_repo {
     }
 
     #[gpui_kit::test]
+    fn an_immutable_commit_changes_only_with_the_option(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = Fixture::colocated();
+        let low = fixture.commit("low\n", &[("a.txt", b"a\n")]);
+        let high = fixture.commit_on(&[&low], "high\n", &[("a.txt", b"A\n")]);
+        fixture.set_tag("v1", &high);
+        fixture.check_out(&[&high]);
+        fixture.check_out_to_disk();
+        let request =
+            || Request::move_changes(root(&fixture), &high.commit, &low.commit, Vec::new());
+        let (refused, _) = open(cx, request());
+        assert!(
+            matches!(refused, Err(OpenError::Request(_) | OpenError::Window(_))),
+            "{refused:?}"
+        );
+        assert_eq!(fixture.tree_text(&fixture.latest(&low))["a.txt"], "a\n");
+        let (opened, ends) = open(cx, request().ignore_immutable());
+        press(cx, window(opened), "secondary-s");
+        assert_eq!(ends.outcomes(), [Outcome::Done]);
+        assert_eq!(fixture.tree_text(&fixture.latest(&low))["a.txt"], "A\n");
+    }
+
+    #[gpui_kit::test]
     fn a_selection_without_changes_ends_without_a_window(cx: &mut TestAppContext) {
         host(cx);
         let fixture = one_commit();

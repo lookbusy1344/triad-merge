@@ -848,8 +848,18 @@ impl JjRepository {
         Ok(if read.id() == held.id() { now } else { was })
     }
 
+    /// The commits that no rewrite changes, as a revset.
+    fn protected(&self) -> &'static str {
+        if self.access.ignores_immutable { "root()" } else { "immutable()" }
+    }
+
+    /// The commits that a rewrite can change, as a revset.
+    pub(crate) fn rewritable(&self) -> &'static str {
+        if self.access.ignores_immutable { "~root()" } else { "mutable()" }
+    }
+
     /// Refuse a write to any of `commits` that jj's `immutable()` holds, with the user's
-    /// `revsets`.
+    /// `revsets`. With [`crate::Access::ignores_immutable`], only the root commit is refused.
     pub(crate) fn check_mutable(
         &self,
         commits: &[Commit],
@@ -859,7 +869,7 @@ impl JjRepository {
             return Ok(());
         }
         let ids: Vec<String> = commits.iter().map(|commit| commit.id().hex()).collect();
-        let expr = format!("({}) & immutable()", ids.join(" | "));
+        let expr = format!("({}) & {}", ids.join(" | "), self.protected());
         let immutable = self.evaluate(self.repo.as_ref(), &expr, revsets)?;
         match immutable.first() {
             Some(commit) => Err(VcsError::Immutable(

@@ -19,7 +19,7 @@ use crate::{jj_config, resolve};
 
 /// How a run finds and opens repositories: the user's jj config that jj's snapshots, writes
 /// and revsets read, the most bytes a file read from a repository may hold, and the queue that
-/// orders its writes. A front end
+/// orders its writes, and whether they can change immutable jj commits. A front end
 /// builds it once from the run's [`Env`] and settings and finds every repository of the run
 /// through it.
 #[derive(Clone, Default)]
@@ -28,6 +28,7 @@ pub struct Discovery {
     jj_config: Option<Arc<ConfigEnv>>,
     limit: ByteLimit,
     write_queue: Option<Arc<dyn WriteQueue>>,
+    ignores_immutable: bool,
 }
 
 impl Discovery {
@@ -56,6 +57,12 @@ impl Discovery {
         Self { write_queue: queue, ..self }
     }
 
+    /// This discovery. With `ignores`, a rewrite in a jj repository can change immutable commits.
+    #[must_use]
+    pub fn ignoring_immutable(self, ignores: bool) -> Self {
+        Self { ignores_immutable: ignores, ..self }
+    }
+
     /// Where the writes of this run wait for their turn.
     pub(crate) fn write_queue(&self) -> Option<Arc<dyn WriteQueue>> {
         self.write_queue.clone()
@@ -78,6 +85,7 @@ impl Discovery {
             config: Some(self.jj_config()),
             limit: self.limit,
             write_queue: self.write_queue(),
+            ignores_immutable: self.ignores_immutable,
         }
     }
 
@@ -343,6 +351,7 @@ impl fmt::Debug for Discovery {
             .field("jj_config", &self.jj_config.is_some())
             .field("limit", &self.limit)
             .field("write_queue", &self.write_queue)
+            .field("ignores_immutable", &self.ignores_immutable)
             .finish()
     }
 }

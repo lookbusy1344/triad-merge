@@ -230,6 +230,9 @@ pub struct Access {
     pub limit: ByteLimit,
     /// Where each write waits for its turn; none to write immediately.
     pub write_queue: Option<Arc<dyn WriteQueue>>,
+    /// Whether a rewrite can change immutable commits, as `jj --ignore-immutable` does. The root
+    /// commit never changes.
+    pub ignores_immutable: bool,
 }
 
 impl Access {

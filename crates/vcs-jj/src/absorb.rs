@@ -475,9 +475,9 @@ impl JjRepository {
             let (source, is_working_copy, source_name) =
                 this.source(repo, request.from, &revsets)?;
             let parents: Vec<String> = source.parent_ids().iter().map(CommitId::hex).collect();
-            // An immutable commit is no destination; the lines it wrote are outside the
-            // domain, as a commit outside `--into` is.
-            let expr = format!("({into}) & mutable() & ::({})", parents.join(" | "));
+            // A commit that no rewrite changes is no destination; the lines it wrote are
+            // outside the domain, as a commit outside `--into` is.
+            let expr = format!("({into}) & {} & ::({})", this.rewritable(), parents.join(" | "));
             let destinations = this.evaluate_named(repo, &expr, &revsets)?;
             let domain = this
                 .resolve_expression(repo, &expr, &revsets, Some(this.prefixes()))?
