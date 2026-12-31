@@ -35,7 +35,7 @@ use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, Scrollbars};
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{
-    Applied, Command, EditBatch, LabelCountError, MergeDocument, MergeOptions, OutputEnding,
+    self, Applied, Command, EditBatch, LabelCountError, MergeDocument, MergeOptions, OutputEnding,
     PickScope, Purpose, Resolution, TextPatch,
 };
 use merge_core::index::{ByteOffset, Line, RegionIx};
@@ -528,12 +528,12 @@ pub struct OriginLookup {
 }
 
 impl OriginLookup {
-    /// The sources of the merge of `inputs`, in the run's repository.
-    fn find(&self, inputs: &Inputs) -> Result<origin::Found, VcsError> {
+    /// The sources of the merge of `inputs`, named by `labels`, in the run's repository.
+    fn find(&self, inputs: &Inputs, labels: &document::Labels) -> Result<origin::Found, VcsError> {
         let (repo, output) = (self.repo.take(), self.cwd.join(&self.output));
         match &self.sides {
             Some(sides) => origin::find_sides(repo, &output, sides, inputs),
-            None => find_merge(repo, &output, self.title.as_deref(), inputs),
+            None => find_merge(repo, &output, self.title.as_deref(), inputs, labels),
         }
     }
 }

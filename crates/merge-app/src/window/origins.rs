@@ -30,10 +30,11 @@ impl MergeWindow {
     ) {
         // Texts share their content, so the copy is O(1).
         let inputs = doc.inputs().clone();
+        let labels = doc.labels().clone();
         cx.spawn_in(window, async move |this, cx| {
             let annotations = cx
                 .background_spawn(async move {
-                    let found = lookup.find(&inputs)?;
+                    let found = lookup.find(&inputs, &labels)?;
                     let texts: Vec<&Text> = origin::merge_inputs(&inputs).map(|(_, t)| t).collect();
                     Ok::<_, VcsError>((found.annotate(&texts), found.describe()))
                 })

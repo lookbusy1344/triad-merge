@@ -16,9 +16,10 @@ use std::convert::Infallible;
 use merge_config::settings::RevisionId;
 use merge_content::ByteLimit;
 use merge_core::diff::{DiffOptions, diff_lines};
+use merge_core::document::Labels;
 use merge_core::merge3::{Inputs, Source as Input};
 use merge_core::text::{Encoding, Text};
-use vcs::{Annotation, CommitId, LineOrigin, Repository, RevSpec, VcsError};
+use vcs::{Annotation, CommitId, LineOrigin, RepoKind, Repository, RevSpec, VcsError};
 
 use crate::backend::{self, DiffToolSides, MergeToolFile};
 use crate::decode_text;
@@ -170,6 +171,9 @@ pub fn merge_inputs(inputs: &Inputs) -> impl Iterator<Item = (Input, &Text)> {
 /// The sources follow [`merge_inputs`]' order, for a merge of any width.
 /// - jj: `title` names the file, as `jj resolve` passes `$path`. Each input takes the first
 ///   of `@`, its parents and, with two parents, their merge base whose file holds its bytes.
+///   A label of jj, `CHANGE COMMIT "summary"`, names the commit of its input. The heading then
+///   shows this commit, also when a different commit holds the same bytes or a rebase changed
+///   the text of the input. The input takes its origins from this commit if it can.
 /// - git: the output names the file, as `git mergetool` passes `$MERGED`. Left is `HEAD`;
 ///   right and base follow from the operation stopped on the conflict.
 ///
@@ -183,13 +187,55 @@ pub fn find_merge(
     output: &Path,
     title: Option<&str>,
     inputs: &Inputs,
+    labels: &Labels,
 ) -> Result<Found, VcsError> {
     let limit = repo.discovery().limit();
     let Some(repo) = repo.into_open()? else {
         return Ok(Found::none(inputs.bases().len() + inputs.sides().len()));
     };
-    let sources = merge_in(repo.as_ref(), output, title, inputs)?;
-    Ok(Found::exact(repo, sources, limit))
+    let named = named_commits(repo.as_ref(), inputs, labels)?;
+    let sources = merge_in(repo.as_ref(), output, title, inputs, &named)?;
+    let mut found = Found::exact(repo, sources, limit);
+    for (revision, named) in found.revisions.iter_mut().zip(named) {
+        *revision = named.or(revision.take());
+    }
+    Ok(found)
+}
+
+/// The commit that the label of each input names, in the order of [`merge_inputs`].
+fn named_commits(
+    repo: &dyn Repository,
+    inputs: &Inputs,
+    labels: &Labels,
+) -> Result<Vec<Option<CommitId>>, VcsError> {
+    let is_jj = repo.kind() == RepoKind::Jj;
+    merge_inputs(inputs)
+        .map(|(input, _)| {
+            let label = match input {
+                Input::Base(n) => labels.base(n),
+                Input::Side(n) => labels.side(n),
+            };
+            match label.filter(|_| is_jj).and_then(commit_in_label) {
+                Some(commit) => single_commit(repo, commit),
+                None => Ok(None),
+            }
+        })
+        .collect()
+}
+
+/// The commit ID in `label`, if it starts as a label of jj does: a change ID, which can have the
+/// number of a divergent copy, then a commit ID in hex.
+fn commit_in_label(label: &str) -> Option<&str> {
+    /// The fewest letters that jj gives an ID in a label.
+    const SHORT: usize = 8;
+    let mut words = label.split(' ');
+    let (change, commit) = (words.next()?, words.next()?);
+    let change = change.split_once('/').map_or(change, |(change, _)| change);
+    let is_id =
+        |id: &str, digit: fn(&u8) -> bool| id.len() >= SHORT && id.as_bytes().iter().all(digit);
+    let is_label = is_id(change, |digit| matches!(digit, b'k'..=b'z'))
+        && is_id(commit, |digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'));
+    is_label.then_some(commit)
 }
 
 /// The sources of a merge of `inputs`, the versions of `file` in known commits: `sides` gives
@@ -256,6 +302,7 @@ fn merge_in(
     output: &Path,
     title: Option<&str>,
     inputs: &Inputs,
+    named: &[Option<CommitId>],
 ) -> Result<Vec<Option<Source>>, VcsError> {
     let path = match backend::of(repo.kind()).merge_tool_file() {
         MergeToolFile::Title => title.map(Utf8PathBuf::from),
@@ -266,7 +313,17 @@ fn merge_in(
     };
     let candidates = repo.merge_candidates()?;
     merge_inputs(inputs)
-        .map(|(input, text)| {
+        .zip(named)
+        .map(|((input, text), named)| {
+            let source = named.as_ref().and_then(|commit| {
+                version_of(repo, &path, text, commit).unwrap_or_else(|error| {
+                    tracing::warn!(%error, ?input, "cannot read the file in the commit of a label");
+                    None
+                })
+            });
+            if source.is_some() {
+                return Ok(source);
+            }
             let from = match input {
                 Input::Base(n) => candidates.base(n).collect::<Vec<_>>(),
                 Input::Side(n) => candidates.side(n).collect(),

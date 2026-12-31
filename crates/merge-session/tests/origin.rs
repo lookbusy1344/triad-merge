@@ -6,6 +6,7 @@ use vcs::CommitId;
 
 use camino::Utf8PathBuf;
 use merge_content::ByteLimit;
+use merge_core::document::Labels;
 use merge_core::merge3::Inputs;
 use merge_core::text::Text;
 use merge_session::origin::{self, Fit, Found, Source};
@@ -60,7 +61,7 @@ fn find_merge(
     let repo = RunRepository::of_merge(Some(cwd), Some(output));
     // Texts share their content, so the copies are O(1).
     let inputs = Inputs::three_way(base.clone(), left.clone(), right.clone());
-    origin::find_merge(repo, &cwd.join(output), title, &inputs).map(Looked::new)
+    origin::find_merge(repo, &cwd.join(output), title, &inputs, &Labels::none()).map(Looked::new)
 }
 
 fn merge_sources(
@@ -813,7 +814,8 @@ mod jj_repo {
         let output = output.path().join(format!("output_{PATH}"));
         let cwd = fixture.root().as_std_path();
         let repo = RunRepository::of_merge(Some(cwd), Some(&output));
-        let found = origin::find_merge(repo, &output, Some(PATH), &inputs).expect("found");
+        let found =
+            origin::find_merge(repo, &output, Some(PATH), &inputs, &Labels::none()).expect("found");
         let [one, two, three] = &sides;
         let expected =
             [&base, &base, one, two, three].map(|commit| Some(exact(&commit.commit))).to_vec();
@@ -825,6 +827,45 @@ mod jj_repo {
             .map(|result| result.expect("the annotation succeeds").expect("the file exists"))
             .collect();
         assert_eq!(summaries(&annotations[4]), [(0..1, "base"), (1..2, "three"), (2..3, "base")]);
+    }
+
+    /// `@` has the bytes of the left side, and a rebase changed those of the right one.
+    #[test]
+    fn a_label_of_jj_names_the_commit_of_its_side() {
+        const REBASED: &[u8] = b"NEW\nb\nC\n";
+        let fixture = vcs_jj::testing::Fixture::new();
+        let [_, left, right] = fixture.three_way(PATH, [BASE, LEFT, RIGHT]);
+        let deleted = fixture.commit_on(&[&left], "deleted", &[]);
+        let same = fixture.commit_on(&[&left], "same", &[(PATH, LEFT)]);
+        fixture.edit(&same);
+        let file = fixture.root().join(PATH);
+        let find = |labels: &Labels| {
+            let inputs = Inputs::three_way(text(BASE), text(LEFT), text(REBASED));
+            let repo = RunRepository::of_file(file.as_std_path());
+            origin::find_merge(repo, file.as_std_path(), Some(PATH), &inputs, labels)
+                .expect("found")
+        };
+        let label = |commit: &vcs_jj::testing::Committed, end: &str| {
+            format!("{} {} \"text\"{end}", &commit.change_id[..8], &commit.commit[..8])
+        };
+        let named = [label(&left, ""), label(&right, " (rebased revision)")];
+        let found = find(&Labels::new(named.to_vec(), vec![]));
+        let [left_id, right_id] = [&left, &right].map(|commit| id(&commit.commit));
+        assert_eq!(found.revisions[1..], [Some(left_id), Some(right_id.clone())]);
+        let changed = Source { path: PATH.into(), commit: right_id, fit: Fit::Changed };
+        assert_eq!(found.sources[1..], [Some(exact(&left.commit)), Some(changed)]);
+
+        // The commit does not have the file, so no line has an origin there.
+        let found = find(&Labels::new(vec![String::new(), label(&deleted, "")], vec![]));
+        assert_eq!(found.revisions[2], Some(id(&deleted.commit)));
+        assert_eq!(found.sources[2], None);
+
+        // Words that a user can give, and a commit that is not in the repository.
+        let same = Some(id(&same.commit));
+        for label in ["ours", "feature deadbeef", "kkkkkkkk deadbeef \"gone\""] {
+            let found = find(&Labels::new(vec![label.to_owned(); 2], vec![]));
+            assert_eq!(found.revisions[1..], [same.clone(), None], "{label}");
+        }
     }
 
     #[test]
