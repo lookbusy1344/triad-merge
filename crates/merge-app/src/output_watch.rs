@@ -15,6 +15,8 @@ pub(crate) struct OutputWatch {
     path: PathBuf,
     /// What OUTPUT held at the latest stamp; none until it lands, or when it cannot be read.
     stamp: Option<Stamp>,
+    /// Why the latest stamp could not read OUTPUT. Changes to it go unseen.
+    unread: Option<String>,
     /// Counts the stamps begun and the saves started.
     generation: u64,
     /// OUTPUT differs from the stamp.
@@ -41,6 +43,7 @@ impl OutputWatch {
         Self {
             path: path.to_owned(),
             stamp: None,
+            unread: None,
             generation: 0,
             changed: false,
             asked: false,
@@ -70,6 +73,7 @@ impl OutputWatch {
     pub(crate) fn restamp(&mut self) -> Read {
         self.generation += 1;
         self.stamp = None;
+        self.unread = None;
         self.changed = false;
         self.read()
     }
@@ -84,16 +88,23 @@ impl OutputWatch {
         self.stamp.map(|_| self.read())
     }
 
+    /// Why the latest stamp could not read OUTPUT.
+    pub(crate) fn unread(&self) -> Option<&str> {
+        self.unread.as_deref()
+    }
+
     /// The stamp begun in `generation` read `read`.
     pub(crate) fn stamped(&mut self, generation: u64, read: io::Result<Stamp>) {
         if generation != self.generation {
             return;
         }
-        self.stamp = read
-            .inspect_err(|error| {
+        match read {
+            Ok(stamp) => self.stamp = Some(stamp),
+            Err(error) => {
                 tracing::warn!(%error, "cannot read the output; changes to it go unseen");
-            })
-            .ok();
+                self.unread = Some(error.to_string());
+            }
+        }
     }
 
     /// The check begun in `generation` read `read`. Returns whether the change flag moved.
@@ -178,6 +189,12 @@ mod tests {
         let read = watch.restamp();
         watch.stamped(read.generation, Err(io::Error::other("busy")));
         assert!(watch.check().is_none());
+        assert_eq!(watch.unread(), Some("busy"));
+        let next = watch.restamp();
+        watch.stamped(read.generation, Err(io::Error::other("late")));
+        assert_eq!(watch.unread(), None, "an older read is dropped");
+        watch.stamped(next.generation, Ok(Stamp::Absent));
+        assert_eq!(watch.unread(), None);
     }
 
     #[test]

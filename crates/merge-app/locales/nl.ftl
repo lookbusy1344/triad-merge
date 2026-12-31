@@ -20,6 +20,9 @@ no-matches = Geen overeenkomsten
 close = Sluiten
 copy-message = Melding kopiëren
 file-dialog-failed = Kan het bestandsvenster niet tonen: { $error }
+input-search-failed = Kan niet zoeken: { $error }
+origins-failed = Kan de herkomst van de regels niet lezen: { $error }
+watch-failed = Kan wijzigingen op schijf niet volgen: { $error }
 settings-errors = Het configuratiebestand bevat fouten: { $errors }
 
 ## Save, cancel and restore questions

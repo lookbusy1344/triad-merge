@@ -21,6 +21,9 @@ no-matches = Nenhuma ocorrência
 close = Fechar
 copy-message = Copiar mensagem
 file-dialog-failed = Não é possível mostrar a caixa de diálogo de arquivos: { $error }
+input-search-failed = Não é possível pesquisar: { $error }
+origins-failed = Não é possível ler a origem das linhas: { $error }
+watch-failed = Não é possível monitorar as alterações no disco: { $error }
 settings-errors = O arquivo de configuração tem erros: { $errors }
 
 ## Save, cancel and restore questions

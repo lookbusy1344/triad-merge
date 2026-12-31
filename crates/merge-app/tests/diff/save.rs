@@ -345,3 +345,24 @@ fn two_sides_that_cannot_be_saved_ask_one_time_and_try_again_saves_both(cx: &mut
     // Try Again goes on to exit, as Save & Exit asked.
     assert_eq!(o.finished.codes(), [ExitCode::Resolved]);
 }
+
+#[gpui_kit::test]
+fn copy_message_copies_the_reason_and_asks_again(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    type_at(cx, &o, Side::Right, 0, "x");
+    std::fs::remove_file(files.path(Side::Right)).expect("removed");
+    std::fs::create_dir(files.path(Side::Right)).expect("a directory");
+    press(cx, &o, "secondary-s");
+    cx.run_until_parked();
+    let asked = cx.pending_prompt().expect("a question");
+    cx.simulate_prompt_answer("Copy Message");
+    cx.run_until_parked();
+    let copied = cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text());
+    assert_eq!(copied.as_ref(), Some(&asked.1));
+    assert_eq!(cx.pending_prompt(), Some(asked), "the question stays");
+    std::fs::remove_dir(files.path(Side::Right)).expect("the directory goes");
+    cx.simulate_prompt_answer("Try Again");
+    cx.run_until_parked();
+    assert_eq!(files.read(Side::Right), "xb\n");
+}

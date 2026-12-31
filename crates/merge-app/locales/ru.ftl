@@ -22,6 +22,9 @@ no-matches = Нет совпадений
 close = Закрыть
 copy-message = Копировать сообщение
 file-dialog-failed = Не удаётся показать окно выбора файла: { $error }
+input-search-failed = Не удаётся выполнить поиск: { $error }
+origins-failed = Не удаётся прочитать происхождение строк: { $error }
+watch-failed = Не удаётся отслеживать изменения на диске: { $error }
 settings-errors = В файле настроек есть ошибки: { $errors }
 
 ## Save, cancel and restore questions

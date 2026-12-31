@@ -6,10 +6,11 @@ use std::ops::Range;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, px,
+    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, div, px,
 };
 use merge_core::merge3::Source;
 use merge_view::runs::Matched;
@@ -84,6 +85,8 @@ pub(crate) struct Found {
     searches: u64,
     /// Stops the search running, once a later one starts or the search closes.
     running: Stop,
+    /// Why the last search did not run.
+    failed: Option<SharedString>,
 }
 
 impl Found {
@@ -122,6 +125,7 @@ impl Found {
 
     fn drop_running(&mut self) {
         self.searches += 1;
+        self.failed = None;
         std::mem::take(&mut self.running).stop();
     }
 
@@ -151,6 +155,15 @@ impl Found {
             })
             .collect();
         true
+    }
+
+    /// Search `search` did not run. Each pane shows `reason` in place of its count, unless a
+    /// later search started.
+    pub(crate) fn fail(&mut self, search: u64, reason: SharedString) {
+        if search == self.searches {
+            self.panes = Vec::new();
+            self.failed = Some(reason);
+        }
     }
 
     /// Lay the matches out for the panes now showing `sources`, in pane order: each pane keeps
@@ -208,8 +221,12 @@ impl Found {
         true
     }
 
-    /// Pane `pane`'s count: `n of m` or `No matches`; `None` before a search lands.
+    /// Pane `pane`'s count: `n of m`, `No matches` or why the search did not run; `None` before
+    /// a search lands.
     pub(crate) fn count(&self, pane: usize) -> Option<String> {
+        if let Some(reason) = &self.failed {
+            return Some(reason.to_string());
+        }
         let hits = self.pane(pane)?;
         Some(hits.current.map_or_else(
             || strings::no_matches().to_string(),
@@ -247,11 +264,12 @@ impl Found {
 }
 
 /// Pane `pane`'s controls in its heading, for the pane titled `title`: previous, the count,
-/// next. `None` before a search lands.
+/// next. `None` before a search lands. The reason of a search that did not run is in `danger`.
 pub(crate) fn controls<P, N>(
     found: &Found,
     pane: usize,
     title: &str,
+    danger: Hsla,
     previous: P,
     next: N,
 ) -> Option<impl IntoElement + use<P, N>>
@@ -261,6 +279,8 @@ where
 {
     let count = SharedString::from(found.count(pane)?);
     let stepping = found.has_hits(pane);
+    let failed = found.failed.is_some();
+    let role = if failed { Role::Alert } else { Role::Status };
     Some(
         h_flex()
             .flex_none()
@@ -276,10 +296,14 @@ where
                 div()
                     .id(input_match_count_id(pane))
                     .test_support()
-                    .role(Role::Status)
+                    .role(role)
                     .aria_label(count.clone())
                     .px_1()
-                    .whitespace_nowrap()
+                    .min_w_0()
+                    .truncate()
+                    .when(failed, |text| {
+                        text.text_color(danger).tooltip(crate::tooltip::build(count.clone()))
+                    })
                     .font_weight(gpui_kit::FontWeight::NORMAL)
                     .child(count),
             )
@@ -481,5 +505,20 @@ mod tests {
         assert_eq!(line(&found, 0, 0..2), [(0..1, Matched::Other)]);
         assert_eq!(line(&found, 0, 2..5), [(1..2, Matched::Current)]);
         assert_eq!(line(&found, 2, 0..5), [], "no third pane");
+    }
+
+    #[test]
+    fn a_search_that_does_not_run_says_why_until_the_next_one() {
+        let mut found = landed(0);
+        let (older, _) = found.begin();
+        let (search, _) = found.begin();
+        found.fail(older, "too late".into());
+        assert_eq!(found.count(0).as_deref(), Some("1 of 2"));
+        found.fail(search, "Cannot search: too large".into());
+        assert_eq!(found.count(0).as_deref(), Some("Cannot search: too large"));
+        assert!(!found.step(0, Step::Next));
+        let (next, _) = found.begin();
+        assert!(found.land(next, matches(&SOURCES), &[], |_| 0));
+        assert_eq!(found.count(0).as_deref(), Some("1 of 2"));
     }
 }

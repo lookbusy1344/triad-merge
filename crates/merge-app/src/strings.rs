@@ -2201,7 +2201,22 @@ pub(crate) fn file_dialog_failed(error: &str) -> SharedString {
     t!("file-dialog-failed", error = error).into()
 }
 
-/// The diff window's banner after a save jj did not snapshot, and why.
+/// Why the window does not see each change on disk.
+pub(crate) fn watch_failed(error: &str) -> SharedString {
+    t!("watch-failed", error = error).into()
+}
+
+/// Why lines or headings do not show their commits.
+pub(crate) fn origins_failed(error: &str) -> SharedString {
+    t!("origins-failed", error = error).into()
+}
+
+/// Why the search did not run in the top panes.
+pub(crate) fn input_search_failed(error: &str) -> SharedString {
+    t!("input-search-failed", error = error).into()
+}
+
+/// The status bar of the diff window after a save jj did not snapshot, and why.
 pub(crate) fn snapshot_failed(error: &str) -> SharedString {
     t!("snapshot-failed-banner", error = error).into()
 }

@@ -141,7 +141,7 @@ A block that is deleted at one location and inserted one time at a different loc
 
 **Save.** ⌘S saves each edited side and keeps the window open. ⌘Q saves and exits. ⌘W closes the window, and asks first about unsaved edits.
 
-In a jj repository, triad records a jj snapshot of each save immediately. This applies under `triad-merge diff PATH`, the `diff` list and `history`. Thus jj sees the save without one more command. If jj cannot record the snapshot, a banner gives the reason, and the file stays saved. If jj or git runs triad as its diff tool, that command reads the files.
+In a jj repository, triad records a jj snapshot of each save immediately. This applies under `triad-merge diff PATH`, the `diff` list and `history`. Thus jj sees the save without one more command. If jj cannot record the snapshot, a warning in the status bar gives the reason, and the file stays saved. Click a warning in the status bar to read and copy all of its text. If jj or git runs triad as its diff tool, that command reads the files.
 
 **Layout.** View → Unified shows the diff in one read-only pane. In each change, the deleted lines are above the inserted lines. The pane shows the line numbers of both sides. To edit side by side again, select View → Unified again. With `diff-layout = unified`, all diff windows open in the unified layout.
 
@@ -149,7 +149,7 @@ In a jj repository, triad records a jj snapshot of each save immediately. This a
 
 **Conflicted files.** The diffs of triad open a conflicted file in the merge window, not in the diff window ([Diff the working copy](#diff-the-working-copy)). A tool diff, the open dialog and `absorb` show conflict markers as text, below a banner. If your working-copy file gets markers while the diff is open, click Resolve in the banner. The conflict opens in the merge window. When you finish there, the diff shows the result.
 
-**Files that change on disk.** If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. A save also asks first if the file holds a text that you have not seen. Keep Mine keeps your edits, and the next save replaces the file. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a banner above the panes gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
+**Files that change on disk.** If a file changes on disk, the pane loads it again. If the pane has unsaved edits, it asks first. A save also asks first if the file holds a text that you have not seen. Keep Mine keeps your edits, and the next save replaces the file. The caret and the view stay on their lines. If triad cannot read the file, the pane keeps its text, and a warning in the status bar gives the reason. triad also follows file symlinks, for example the working-tree links of `git difftool -d`. If a link is replaced, triad watches the new target file.
 
 ### The directory list
 

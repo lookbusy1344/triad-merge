@@ -21,13 +21,13 @@ use gpui_kit::component::input::{
     RangeDecorationCollection, RangeDecorationStyle, RopeExt as _,
 };
 use gpui_kit::component::native_menu::NativeMenu;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, Theme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, DispatchPhase, Div,
     ElementId, Entity, FocusHandle, Focusable as _, FontWeight, HighlightStyle, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, PromptLevel, Render, Rgba, Role, SharedString, Size,
-    Stateful, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
+    MouseUpEvent, ParentElement as _, Pixels, Render, Rgba, Role, SharedString, Size, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
     TestSupportExt as _, Toggled, Window, WindowOptions, canvas, div, point,
     prelude::FluentBuilder as _, px, uniform_list,
 };
@@ -4209,7 +4209,8 @@ fn region_decorations(
 impl MergeWindow {
     /// The status bar: the counts, the save note, the mixed-endings warning and the warning
     /// that the session keeps no journal.
-    fn render_status(&self, warning_tone: Hsla, theme: &Theme) -> impl IntoElement + use<> {
+    fn render_status(&self, warning_tone: Hsla, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
         status_bar::bar(STATUS_ID, self.status.clone(), theme)
             .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
             .children(self.save_note.clone().map(|note| {
@@ -4241,6 +4242,7 @@ impl MergeWindow {
                     .text_color(warning_tone)
                     .child(note)
             }))
+            .children(notice::status_items(|this: &mut Self| &mut this.cards, &self.cards, cx))
     }
 
     /// Whether the window draws its own menu bar (spec §2.2).
@@ -4261,7 +4263,7 @@ impl Render for MergeWindow {
         let controls = self.input_controls(cx);
         let theme = cx.theme();
         let (ui_font, border) = (theme.font_family.clone(), theme.border);
-        let status = self.render_status(warning_tone, theme);
+        let status = self.render_status(warning_tone, cx);
         let (input_headings, result_heading) = self.render_headings(controls, cx);
         let selecting = selecting(self.session.document());
         let sidebar = self.page.as_ref().map(|page| page.sidebar.clone());
@@ -4409,17 +4411,10 @@ enum Keep {
     No,
 }
 
-/// Show `title` and `detail` in an alert whose one button only closes it: the window stays
-/// as it was.
+/// Show `title` and `detail` in an alert whose OK only closes it: the window stays as it was.
 pub(crate) fn alert(title: &str, detail: &str, window: &mut Window, cx: &mut App) {
     tracing::error!(detail, "{title}");
-    let answer =
-        window.prompt(PromptLevel::Critical, title, Some(detail), &[prompt::ok_button()], cx);
-    cx.spawn(async move |_| {
-        // The one button only closes the alert.
-        let _ = answer.await;
-    })
-    .detach();
+    crate::alert::ask(title, detail, vec![prompt::ok_button()], window, cx).detach();
 }
 
 /// What a search step reached, for its blink.
@@ -4469,7 +4464,7 @@ mod tests {
         cx.update(gpui_kit::init);
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             cx.update(|cx| {
-                Theme::change(mode, None, cx);
+                gpui_kit::component::Theme::change(mode, None, cx);
                 let (background, palette) = (cx.theme().background, Palette::default());
                 let tones = palette.tones(cx.theme().is_dark());
                 let bands = BANDS
@@ -4503,7 +4498,7 @@ mod tests {
         cx.update(gpui_kit::init);
         for mode in [ThemeMode::Light, ThemeMode::Dark] {
             cx.update(|cx| {
-                Theme::change(mode, None, cx);
+                gpui_kit::component::Theme::change(mode, None, cx);
                 let theme = cx.theme();
                 let (shade, hover) = (pick_list::shade(theme), theme.secondary);
                 // The text is for one surface, and the strip has two.

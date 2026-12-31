@@ -22,9 +22,9 @@ use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
-    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
-    ScrollHandle, SharedString, Styled as _, Subscription, Task, TestSupportExt as _, Window,
-    actions, div, hsla, px,
+    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, actions, div, hsla, px,
 };
 use merge_config::settings::{Colour, Colours, Themed};
 use merge_core::diff::DiffOptions;
@@ -42,7 +42,7 @@ use crate::file_list::{self, Count, Counted, Dot, FileEvent, FileList, Marks, Ro
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::WindowSettings;
-use crate::{Finish, NextDifference, PreviousDifference, strings};
+use crate::{Finish, NextDifference, PreviousDifference, alert, strings};
 
 actions!(
     triad_route_view,
@@ -1031,7 +1031,14 @@ impl RouteView {
             Some(Panes::Failed(reason)) => div()
                 .flex_1()
                 .p(pick_list::LIST_INSET)
-                .child(pick_list::note(PANES_NOTE_ID, reason.clone(), cx.theme().muted_foreground))
+                .child(
+                    alert::style(div().id(PANES_NOTE_ID), cx.theme().danger)
+                        .role(Role::Alert)
+                        .aria_label(reason.clone())
+                        .px(pick_list::ROW_PADDING)
+                        .child(reason.clone())
+                        .test_support(),
+                )
                 .into_any_element(),
             _ => div().flex_1().into_any_element(),
         }

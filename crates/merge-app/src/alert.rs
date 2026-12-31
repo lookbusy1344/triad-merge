@@ -3,13 +3,46 @@
 
 use gpui_kit::component::{ActiveTheme as _, Theme, h_flex};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled, TestSupportExt as _,
-    Window, div, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, PromptButton, PromptLevel, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _, Window, div, px,
 };
+
+use crate::strings;
 
 /// The height of a line of alert text: a tooltip's and the status bar's.
 pub(crate) const LINE_HEIGHT: Pixels = px(16.);
+
+/// Ask what to do about a failure, with `buttons` and Copy Message. Copy Message puts `detail`
+/// on the clipboard and asks again, because a prompt closes on each button. Gives the index of
+/// the button in `buttons`, or none when the prompt closed with its window.
+pub(crate) fn ask(
+    title: &str,
+    detail: &str,
+    buttons: Vec<PromptButton>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<Option<usize>> {
+    let copy = buttons.len();
+    let mut buttons = buttons;
+    buttons.push(PromptButton::new(strings::copy_message()));
+    let (title, detail) = (title.to_owned(), detail.to_owned());
+    let mut answer = window.prompt(PromptLevel::Critical, &title, Some(&detail), &buttons, cx);
+    window.spawn(cx, async move |cx| {
+        loop {
+            let chosen = answer.await.ok()?;
+            if chosen != copy {
+                return Some(chosen);
+            }
+            answer = cx
+                .update(|window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(detail.clone()));
+                    window.prompt(PromptLevel::Critical, &title, Some(&detail), &buttons, cx)
+                })
+                .ok()?;
+        }
+    })
+}
 
 /// `element` styled as alert text in `colour`.
 pub(crate) fn style<E: Styled>(element: E, colour: Hsla) -> E {

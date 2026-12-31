@@ -6,6 +6,7 @@ use crate::common;
 use common::{act, clean_merge as clean, open_saving, texts};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, Role, TestAppContext};
+use merge_app::notice::Lasting;
 use merge_app::window::{OUTPUT_BANNER_ID, RESULT_ID};
 use merge_app::{ExitCode, MergeWindow};
 use tempfile::TempDir;
@@ -216,4 +217,24 @@ fn quit_after_edits_asks_to_save_as_close_does(cx: &mut TestAppContext) {
     assert_eq!(o.finished.codes(), []);
     type_in_result(cx, &o, "x");
     assert_eq!(texts(cx, &o.view).1, "xb\nC\n", "the merge goes on");
+}
+
+#[gpui_kit::test]
+fn an_output_that_cannot_be_read_shows_in_the_status_bar_until_a_read_succeeds(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A read of a directory fails.
+    let output = dir.path().join("out");
+    std::fs::create_dir(&output).expect("a directory");
+    let (window, _view, _finished) = open_saving(cx, clean(), &output);
+    cx.run_until_parked();
+    let item = Lasting::Output.item_id();
+    let label = common::label(cx, window, item);
+    assert!(label.starts_with("Cannot watch for changes on disk: "), "{label}");
+    std::fs::remove_dir(&output).expect("the directory goes");
+    act(cx, window, |window, cx| window.press("secondary-s", cx));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&output).expect("saved"), MERGED);
+    assert!(!common::shown(cx, window, item));
 }

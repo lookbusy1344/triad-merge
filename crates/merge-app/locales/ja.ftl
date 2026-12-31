@@ -21,6 +21,9 @@ no-matches = 一致なし
 close = 閉じる
 copy-message = メッセージをコピー
 file-dialog-failed = ファイルダイアログを表示できません: { $error }
+input-search-failed = 検索できません: { $error }
+origins-failed = 行の由来を読み取れません: { $error }
+watch-failed = ディスク上の変更を監視できません: { $error }
 settings-errors = 設定ファイルにエラーがあります: { $errors }
 
 ## Save, cancel and restore questions

@@ -20,6 +20,9 @@ no-matches = Sin coincidencias
 close = Cerrar
 copy-message = Copiar mensaje
 file-dialog-failed = No se puede mostrar el diálogo de archivos: { $error }
+input-search-failed = No se puede buscar: { $error }
+origins-failed = No se puede leer el origen de las líneas: { $error }
+watch-failed = No se pueden vigilar los cambios en el disco: { $error }
 settings-errors = El archivo de configuración tiene errores: { $errors }
 
 ## Save, cancel and restore questions

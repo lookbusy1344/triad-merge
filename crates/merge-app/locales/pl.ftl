@@ -22,6 +22,9 @@ no-matches = Brak dopasowań
 close = Zamknij
 copy-message = Kopiuj komunikat
 file-dialog-failed = Nie można pokazać okna wyboru pliku: { $error }
+input-search-failed = Nie można wyszukać: { $error }
+origins-failed = Nie można odczytać pochodzenia wierszy: { $error }
+watch-failed = Nie można śledzić zmian na dysku: { $error }
 settings-errors = Plik ustawień zawiera błędy: { $errors }
 
 ## Save, cancel and restore questions

@@ -73,3 +73,22 @@ fn an_edit_drops_a_copy_waiting_for_the_recompute(cx: &mut TestAppContext) {
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some(CLIPBOARD_BEFORE));
 }
+
+#[gpui_kit::test]
+fn copy_as_patch_is_off_while_the_files_are_equal(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "a\n");
+    let o = open(cx, &files);
+    focus_at(cx, &o, Side::Right, 0);
+    let is_on = |cx: &mut TestAppContext| {
+        act(cx, o.window, |window, cx| {
+            window.render_frame(cx);
+            [
+                window.is_action_available(&merge_app::CopyAsPatch, cx),
+                window.is_action_available(&merge_app::CopyDifferenceAsPatch, cx),
+            ]
+        })
+    };
+    assert_eq!(is_on(cx), [false, false]);
+    type_at(cx, &o, Side::Right, 0, "x");
+    assert_eq!(is_on(cx), [true, true]);
+}

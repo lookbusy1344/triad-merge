@@ -70,9 +70,10 @@ use crate::error_text::describe;
 use crate::file_watch::Watch;
 use crate::lookalike_frames::{self, EditorFrames};
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
-use crate::notice::{self, Cards, Work};
+use crate::notice::{self, Cards, Lasting, Work};
 use crate::origin_column::{
     Annotated, Described, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility,
+    is_outside_repository,
 };
 use crate::pick_list;
 use crate::recorder::Recorded;
@@ -132,8 +133,6 @@ pub const PANE_CONTEXT: &str = "TriadDiffPane";
 
 /// The banner's element id.
 pub const BANNER_ID: &str = "banner";
-/// The element id of the banner after a save jj did not snapshot.
-pub const SNAPSHOT_BANNER_ID: &str = "snapshot-banner";
 /// The unified pane (spec §5).
 pub const UNIFIED_PANE_ID: &str = "unified-pane";
 /// The status bar's element id.
@@ -204,15 +203,6 @@ pub struct MarkClicked {
 #[must_use]
 pub fn pane_id(side: Side) -> ElementId {
     ElementId::Name(format!("pane-{side:?}").into())
-}
-
-/// The element id of the banner that says `side`'s file could not be reloaded.
-#[must_use]
-pub const fn read_failed_banner_id(side: Side) -> &'static str {
-    match side {
-        Side::Left => "read-failed-banner-left",
-        Side::Right => "read-failed-banner-right",
-    }
 }
 
 /// The button on changed region `region` that copies it into side `to`.
@@ -479,8 +469,6 @@ struct Pane {
     read_only: bool,
     /// A prompt about a change on disk is open.
     asking: bool,
-    /// The banner text after the last read of a change on disk failed, until a read succeeds.
-    read_failed: Option<SharedString>,
     /// The read of the file running after a change on disk, and what follows it.
     reading: Option<(OnRead, Task<()>)>,
     title: SharedString,
@@ -617,8 +605,6 @@ pub struct DiffWindow {
     banner: Option<SharedString>,
     /// The sides' conflict markers, and the merge window that resolves them.
     resolving: Resolving,
-    /// Why jj did not snapshot the last save, until a save it snapshots.
-    snapshot_failed: Option<SharedString>,
     cards: Cards,
     /// The config file's bad lines, which the settings banner shows.
     settings_errors: Option<SharedString>,
@@ -990,7 +976,6 @@ impl DiffWindow {
             banner: settings.temporary.map(strings::temporary_banner),
             resolving,
             window_title: window_title(settings.title.as_deref()),
-            snapshot_failed: None,
             cards,
             settings_errors: None,
             synced: [Pixels::ZERO; 2],
@@ -1232,7 +1217,7 @@ impl DiffWindow {
     /// Why jj did not snapshot the last save, if it did not.
     #[must_use]
     pub fn snapshot_failed(&self) -> Option<&SharedString> {
-        self.snapshot_failed.as_ref()
+        self.cards.lasting(Lasting::Snapshot)
     }
 
     #[must_use]
@@ -1286,6 +1271,10 @@ impl DiffWindow {
             Ok(found) => found,
             Err(error) => {
                 tracing::warn!(%error, "cannot find the sides' line origins; none show");
+                if !is_outside_repository(&error) {
+                    self.cards.stay(Lasting::Origins, strings::origins_failed(&describe(&error)));
+                    cx.notify();
+                }
                 return;
             }
         };
@@ -1294,7 +1283,8 @@ impl DiffWindow {
             .map(|shown| shown.as_ref().ok()?.as_ref().filter(|origin| origin.working_copy))
             .map(|origin| origin.cloned().map(Arc::new))
             .collect();
-        self.origin_column.described(SIDES.map(|side| Source::Side(index(side))), described);
+        let sources = SIDES.map(|side| Source::Side(index(side)));
+        let mut problems = self.origin_column.described(sources, described);
         let sides = SIDES.into_iter().zip(texts).zip(working_copies);
         for (((side, text), changed), annotation) in sides.zip(annotated) {
             match annotation {
@@ -1305,9 +1295,11 @@ impl DiffWindow {
                 Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(%error, ?side, "cannot annotate a side; it shows no origins");
+                    problems.push(describe(&error));
                 }
             }
         }
+        self.cards.stay_if_any(Lasting::Origins, &problems, strings::origins_failed);
         self.schedule_recompute(window, cx);
     }
 
@@ -1934,6 +1926,12 @@ impl DiffWindow {
         }
     }
 
+    /// Whether a patch can hold a change. Regions that lag the text can get one.
+    fn can_copy_patch(&self) -> bool {
+        let doc = self.session.document();
+        !doc.regions_current() || doc.regions().iter().any(|r| r.kind == Kind2::Changed)
+    }
+
     /// Copy `target` as a patch from the focused pane, once the regions are current.
     fn ask_copy_patch(&mut self, target: PatchTarget, window: &mut Window, cx: &mut Context<Self>) {
         let side = self.focused(window, cx).unwrap_or(Side::Left);
@@ -2288,11 +2286,11 @@ impl DiffWindow {
     fn snapshotted(&mut self, snapshot: Option<Result<(), VcsError>>) {
         match snapshot {
             None => {}
-            Some(Ok(())) => self.snapshot_failed = None,
+            Some(Ok(())) => self.cards.end(Lasting::Snapshot),
             Some(Err(error)) => {
                 tracing::warn!(%error, "jj did not snapshot the save; its next command will");
                 let detail = crate::error_text::describe(&error);
-                self.snapshot_failed = Some(strings::snapshot_failed(&detail));
+                self.cards.stay(Lasting::Snapshot, strings::snapshot_failed(&detail));
             }
         }
     }
@@ -2339,20 +2337,15 @@ impl DiffWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answer = window.prompt(
-            PromptLevel::Critical,
-            &prompt::cannot_save(),
-            Some(reason),
-            &[prompt::try_again(), prompt::keep_editing()].map(prompt::button),
-            cx,
-        );
+        let buttons = [prompt::try_again(), prompt::keep_editing()].map(prompt::button);
+        let answer = alert::ask(&prompt::cannot_save(), reason, buttons.into(), window, cx);
         let finish = self.finish.clone();
         finish.problem_shown(reason);
         let reason = reason.to_owned();
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             finish.problem_answered(&reason);
-            if answer == Ok(GO_AHEAD) {
+            if answer == Some(GO_AHEAD) {
                 ignore_closed_view(
                     this.update_in(cx, |this, window, cx| this.save(after, window, cx)),
                 );
@@ -2469,7 +2462,7 @@ impl DiffWindow {
         self.pane_mut(side).reading = None;
         let text = match self.session.disk_text(side, read.text) {
             Ok(news) => {
-                self.pane_mut(side).read_failed = None;
+                self.cards.end(Lasting::Read(side));
                 cx.notify();
                 news
             }
@@ -2481,8 +2474,7 @@ impl DiffWindow {
                     .path()
                     .and_then(Path::file_name)
                     .map_or_else(|| origin.name(), |name| name.to_string_lossy());
-                let banner = strings::read_failed(&name, &detail);
-                self.pane_mut(side).read_failed = Some(banner);
+                self.cards.stay(Lasting::Read(side), strings::read_failed(&name, &detail));
                 cx.notify();
                 return;
             }
@@ -3086,7 +3078,11 @@ fn watch(
             this.disk_changed(side, window, cx);
         }
     };
-    crate::file_watch::watch(paths, cwd, changed, window, cx)
+    let health = |this: &mut DiffWindow, reason, cx: &mut Context<_>| {
+        this.cards.set(Lasting::Watch, reason);
+        cx.notify();
+    };
+    crate::file_watch::watch(paths, cwd, changed, health, window, cx)
 }
 
 fn index(side: Side) -> usize {
@@ -3216,7 +3212,6 @@ fn new_pane(
         steps: SearchSteps::default(),
         read_only: file.read_only,
         asking: false,
-        read_failed: None,
         reading: None,
         annotated: None,
     }
@@ -3439,7 +3434,8 @@ impl Render for DiffWindow {
         let theme = cx.theme();
         let ui_font = theme.font_family.clone();
         let status = status_bar::bar(STATUS_ID, self.status.clone(), theme)
-            .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()));
+            .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()))
+            .children(notice::status_items(|this: &mut Self| &mut this.cards, &self.cards, cx));
         let content = v_flex().id("diff-content").flex_1().min_h_0().w_full();
         let content = content.child(match &self.unified {
             Some(pane) => self.render_unified(pane, cx).into_any_element(),
@@ -3452,12 +3448,16 @@ impl Render for DiffWindow {
             .child(self.fit.probe(Pixels::ZERO))
             .key_context(DIFF_CONTEXT)
             .on_action(cx.listener(Self::find))
-            .on_action(cx.listener(|this, _: &CopyAsPatch, window, cx| {
-                this.ask_copy_patch(PatchTarget::File, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CopyDifferenceAsPatch, window, cx| {
-                this.ask_copy_patch(PatchTarget::Difference, window, cx);
-            }))
+            .when(self.can_copy_patch(), |root| {
+                root.on_action(cx.listener(|this, _: &CopyAsPatch, window, cx| {
+                    this.ask_copy_patch(PatchTarget::File, window, cx);
+                }))
+                .on_action(cx.listener(
+                    |this, _: &CopyDifferenceAsPatch, window, cx| {
+                        this.ask_copy_patch(PatchTarget::Difference, window, cx);
+                    },
+                ))
+            })
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_action(
@@ -3487,15 +3487,6 @@ impl Render for DiffWindow {
             .children(render_banner(self.settings_errors.as_ref(), |v| &mut v.settings_errors, cx))
             .children(self.banner.clone().map(|text| alert::warning_banner(BANNER_ID, text, cx)))
             .children(self.render_markers(cx))
-            .children(
-                self.snapshot_failed
-                    .clone()
-                    .map(|text| alert::warning_banner(SNAPSHOT_BANNER_ID, text, cx)),
-            )
-            .children(SIDES.into_iter().filter_map(|side| {
-                let text = self.pane(side).read_failed.clone()?;
-                Some(alert::warning_banner(read_failed_banner_id(side), text, cx))
-            }))
             .child(content)
             .child(status)
             .into_any_element()

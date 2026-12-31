@@ -20,6 +20,9 @@ no-matches = Inga träffar
 close = Stäng
 copy-message = Kopiera meddelande
 file-dialog-failed = Kan inte visa fildialogen: { $error }
+input-search-failed = Kan inte söka: { $error }
+origins-failed = Kan inte läsa radernas ursprung: { $error }
+watch-failed = Kan inte bevaka ändringar på disken: { $error }
 settings-errors = Inställningsfilen har fel: { $errors }
 
 ## Save, cancel and restore questions

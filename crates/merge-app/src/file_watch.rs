@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_channel::Receiver;
-use gpui_kit::{AppContext as _, Context, Task, Window};
+use gpui_kit::{AppContext as _, Context, SharedString, Task, Window};
+
+use crate::strings;
 
 /// How long the watcher waits after a change on disk for the events that follow it.
 pub(crate) const DISK_SETTLE: Duration = Duration::from_millis(100);
@@ -17,21 +19,25 @@ const MAX_LINKS: usize = 40;
 /// The watcher lives as long as the task.
 pub(crate) struct Watch {
     _events: Task<()>,
+    _failures: Task<()>,
 }
 
 /// Watch the files `paths` names, through their directories: editors save by writing a new
 /// file and renaming it over the old one, which a watch on the file itself would lose. Once
 /// changes settle for [`DISK_SETTLE`], `changed` hears of each changed file once, by its
 /// index in `paths`, in index order. Starting a platform watch can take seconds (`FSEvents`
-/// on macOS), so it starts off the UI thread.
+/// on macOS), so it starts off the UI thread. `health` hears why changes
+/// can go unseen, and `None` once the watch sees them all again.
 pub(crate) fn watch<V: 'static>(
     paths: &[Option<&Path>],
     cwd: &Path,
     changed: fn(&mut V, usize, &mut Window, &mut Context<V>),
+    health: fn(&mut V, Option<SharedString>, &mut Context<V>),
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> Watch {
     let (sender, receiver) = async_channel::unbounded::<usize>();
+    let (health_sender, health_receiver) = async_channel::unbounded::<Option<String>>();
     let count = paths.len();
     let paths: Vec<_> = paths.iter().map(|path| path.map(Path::to_path_buf)).collect();
     let cwd = cwd.to_owned();
@@ -43,28 +49,38 @@ pub(crate) fn watch<V: 'static>(
             // Dropping the worker closes the receiver.
             let _ = event_sender.try_send(event);
         };
-        let Some(mut watcher) = notify::recommended_watcher(handler)
-            .inspect_err(|error| tracing::warn!(%error, "cannot watch the files"))
-            .ok()
-        else {
-            return;
+        // The window may have closed; then nobody listens.
+        let tell = |at| {
+            let _ = sender.try_send(at);
+        };
+        let mut shown = None;
+        let mut report = |unseen: Vec<String>| {
+            let now = (!unseen.is_empty()).then(|| unseen.join("\n"));
+            if now != shown {
+                tracing::warn!(unseen = now.as_deref(), "the watch of the files changed state");
+                let _ = health_sender.try_send(now.clone());
+                shown = now;
+            }
+        };
+        let mut watcher = match notify::recommended_watcher(handler) {
+            Ok(watcher) => watcher,
+            Err(error) => return report(vec![error.to_string()]),
         };
         let mut subscribed = BTreeSet::new();
-        update_watches(&mut watcher, &targets, &mut subscribed);
+        report(unseen(&targets, &update_watches(&mut watcher, &targets, &mut subscribed)));
         while let Ok(event) = event_receiver.recv().await {
             match event {
                 Ok(event) if !event.kind.is_access() => {
                     let changed = targets.changed(&event.paths);
                     // A replaced link may lead into another directory. Subscribe there
                     // before the pane reads the new target.
-                    update_watches(&mut watcher, &targets, &mut subscribed);
-                    for at in changed {
-                        // The window may have closed; then nobody listens.
-                        let _ = sender.try_send(at);
-                    }
+                    let refused = update_watches(&mut watcher, &targets, &mut subscribed);
+                    report(unseen(&targets, &refused));
+                    changed.into_iter().for_each(tell);
                 }
                 Ok(_) => {}
-                Err(error) => tracing::warn!(%error, "the file watcher failed"),
+                // The next event shows that the watcher operates again.
+                Err(error) => report(vec![error.to_string()]),
             }
         }
     });
@@ -86,24 +102,48 @@ pub(crate) fn watch<V: 'static>(
             }
         }
     });
-    Watch { _events: events }
+    let failures = cx.spawn(async move |this, cx| {
+        while let Ok(unseen) = health_receiver.recv().await {
+            let reason = unseen.map(|unseen| strings::watch_failed(&unseen));
+            if this.update(cx, |this, cx| health(this, reason, cx)).is_err() {
+                break;
+            }
+        }
+    });
+    Watch { _events: events, _failures: failures }
 }
 
 /// The file names and aliases whose events reload each pane.
 struct Targets {
     names: Vec<Option<PathBuf>>,
-    aliases: Vec<Vec<PathBuf>>,
+    aliases: Vec<Aliases>,
+    /// Why the watch does not see a file, from its path alone.
+    unresolved: Vec<String>,
+}
+
+/// A file, then each file that its links lead to.
+#[derive(Default)]
+struct Aliases {
+    paths: Vec<PathBuf>,
+    /// Why the rest of the links is not known.
+    problem: Option<String>,
 }
 
 impl Targets {
     fn new(paths: &[Option<PathBuf>], cwd: &Path) -> Self {
+        let mut unresolved = Vec::new();
         let names: Vec<_> = paths
             .iter()
-            .map(|path| path.as_deref().and_then(|path| watch_target(path, cwd)))
+            .map(|path| {
+                let path = path.as_deref()?;
+                watch_target(path, cwd).unwrap_or_else(|error| {
+                    unresolved.extend(problem(path, &error));
+                    None
+                })
+            })
             .collect();
-        let aliases =
-            names.iter().map(|name| name.as_deref().map_or_else(Vec::new, aliases)).collect();
-        Self { names, aliases }
+        let aliases = names.iter().map(|name| name.as_deref().map_or_default(aliases)).collect();
+        Self { names, aliases, unresolved }
     }
 
     fn changed(&mut self, paths: &[PathBuf]) -> Vec<usize> {
@@ -112,11 +152,11 @@ impl Targets {
             .iter()
             .enumerate()
             .filter_map(|(at, aliases)| {
-                aliases.iter().any(|alias| paths.contains(alias)).then_some(at)
+                aliases.paths.iter().any(|alias| paths.contains(alias)).then_some(at)
             })
             .collect();
         for &at in &changed {
-            self.aliases[at] = self.names[at].as_deref().map_or_else(Vec::new, aliases);
+            self.aliases[at] = self.names[at].as_deref().map_or_default(aliases);
         }
         changed
     }
@@ -124,13 +164,38 @@ impl Targets {
     fn directories(&self) -> BTreeSet<PathBuf> {
         self.aliases
             .iter()
-            .flatten()
+            .flat_map(|aliases| &aliases.paths)
             .filter_map(|path| path.parent().map(Path::to_path_buf))
             .collect()
     }
 }
 
-fn aliases(path: &Path) -> Vec<PathBuf> {
+/// Why the watch does not see all changes: `refused`, and the paths of `targets` that do not
+/// resolve. Each reason is there one time.
+fn unseen(targets: &Targets, refused: &[notify::Error]) -> Vec<String> {
+    let links = targets.aliases.iter().filter_map(|aliases| aliases.problem.as_ref());
+    let mut unseen: Vec<String> = Vec::new();
+    for reason in refused
+        .iter()
+        .map(ToString::to_string)
+        .chain(targets.unresolved.iter().chain(links).cloned())
+    {
+        if !unseen.contains(&reason) {
+            unseen.push(reason);
+        }
+    }
+    unseen
+}
+
+/// The problem that `error` is for the watch of `path`; none for a missing directory, which a
+/// deleted file can have.
+fn problem(path: &Path, error: &std::io::Error) -> Option<String> {
+    tracing::warn!(%error, path = %path.display(), "cannot resolve a watched file");
+    (error.kind() != std::io::ErrorKind::NotFound).then(|| format!("{}: {error}", path.display()))
+}
+
+fn aliases(path: &Path) -> Aliases {
+    let mut unknown = None;
     let mut paths = vec![path.to_owned()];
     let mut at = path.to_owned();
     for _ in 0..MAX_LINKS {
@@ -139,20 +204,25 @@ fn aliases(path: &Path) -> Vec<PathBuf> {
             Ok(_) => break,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
             Err(error) => {
-                tracing::warn!(%error, path = %at.display(), "cannot inspect a watched file");
+                unknown = problem(&at, &error);
                 break;
             }
         }
         let target = match std::fs::read_link(&at) {
             Ok(target) => target,
             Err(error) => {
-                tracing::warn!(%error, path = %at.display(), "cannot read a watched link");
+                unknown = problem(&at, &error);
                 break;
             }
         };
         let target = at.parent().unwrap_or(Path::new("")).join(target);
-        let Some(target) = watch_target(&target, Path::new("")) else {
-            break;
+        let target = match watch_target(&target, Path::new("")) {
+            Ok(Some(target)) => target,
+            Ok(None) => break,
+            Err(error) => {
+                unknown = problem(&target, &error);
+                break;
+            }
         };
         if paths.contains(&target) {
             break;
@@ -160,14 +230,16 @@ fn aliases(path: &Path) -> Vec<PathBuf> {
         at = target;
         paths.push(at.clone());
     }
-    paths
+    Aliases { paths, problem: unknown }
 }
 
+/// Watch the directories of `targets`, and give the error of each one that the platform refused.
 fn update_watches(
     watcher: &mut impl notify::Watcher,
     targets: &Targets,
     subscribed: &mut BTreeSet<PathBuf>,
-) {
+) -> Vec<notify::Error> {
+    let mut refused = Vec::new();
     let wanted = targets.directories();
     for dir in &wanted {
         if subscribed.contains(dir) {
@@ -177,7 +249,7 @@ fn update_watches(
             Ok(()) => {
                 subscribed.insert(dir.clone());
             }
-            Err(error) => tracing::warn!(%error, dir = %dir.display(), "cannot watch a directory"),
+            Err(error) => refused.push(error.add_path(dir.clone())),
         }
     }
     subscribed.retain(|dir| {
@@ -187,25 +259,24 @@ fn update_watches(
         match watcher.unwatch(dir) {
             Ok(()) => false,
             Err(error) => {
+                // Changes there reach no pane, so nothing goes unseen.
                 tracing::warn!(%error, dir = %dir.display(), "cannot stop watching a directory");
                 true
             }
         }
     });
+    refused
 }
 
 /// Where `path`, as given on the command line, sits for the watcher: its directory made
 /// absolute and free of symlinks, as the platform's events name it. The file itself may not
-/// exist: a rename may be replacing it. `None` without a file name or an existing directory.
-fn watch_target(path: &Path, cwd: &Path) -> Option<PathBuf> {
+/// exist: a rename may be replacing it. `None` without a file name.
+fn watch_target(path: &Path, cwd: &Path) -> std::io::Result<Option<PathBuf>> {
     let absolute = cwd.join(path);
-    let name = absolute.file_name()?;
-    let dir = absolute
-        .parent()?
-        .canonicalize()
-        .inspect_err(|error| tracing::warn!(%error, path = %path.display(), "cannot watch a file"))
-        .ok()?;
-    Some(dir.join(name))
+    let (Some(name), Some(dir)) = (absolute.file_name(), absolute.parent()) else {
+        return Ok(None);
+    };
+    Ok(Some(dir.canonicalize()?.join(name)))
 }
 
 /// The file of `first` and of every event waiting in `receiver`, each once, in index order,
@@ -267,7 +338,10 @@ mod tests {
     #[test]
     fn a_bare_name_sits_in_the_working_directory() {
         let cwd = tempfile::tempdir().expect("tempdir");
-        assert_eq!(watch_target(Path::new("x"), cwd.path()), Some(canonical(&cwd).join("x")));
+        assert_eq!(
+            watch_target(Path::new("x"), cwd.path()).expect("the directory exists"),
+            Some(canonical(&cwd).join("x"))
+        );
     }
 
     #[test]
@@ -275,7 +349,7 @@ mod tests {
         let cwd = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir(cwd.path().join("sub")).expect("mkdir");
         assert_eq!(
-            watch_target(Path::new("./sub/../sub/x"), cwd.path()),
+            watch_target(Path::new("./sub/../sub/x"), cwd.path()).expect("the directory exists"),
             Some(canonical(&cwd).join("sub").join("x"))
         );
     }
@@ -285,7 +359,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let cwd = tempfile::tempdir().expect("tempdir");
         assert_eq!(
-            watch_target(&dir.path().join("x"), cwd.path()),
+            watch_target(&dir.path().join("x"), cwd.path()).expect("the directory exists"),
             Some(canonical(&dir).join("x"))
         );
     }
@@ -295,7 +369,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         assert!(!dir.path().join("gone").exists());
         assert_eq!(
-            watch_target(&dir.path().join("gone"), dir.path()),
+            watch_target(&dir.path().join("gone"), dir.path()).expect("the directory exists"),
             Some(canonical(&dir).join("gone"))
         );
     }
@@ -308,7 +382,8 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link"))
             .expect("symlink");
         assert_eq!(
-            watch_target(&dir.path().join("link").join("x"), dir.path()),
+            watch_target(&dir.path().join("link").join("x"), dir.path())
+                .expect("the directory exists"),
             Some(canonical(&dir).join("real").join("x"))
         );
     }
@@ -480,12 +555,48 @@ mod tests {
     #[test]
     fn a_missing_directory_has_no_target() {
         let cwd = tempfile::tempdir().expect("tempdir");
-        assert_eq!(watch_target(Path::new("no/such/x"), cwd.path()), None);
+        let error = watch_target(Path::new("no/such/x"), cwd.path()).expect_err("no target");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]
     fn a_path_without_a_file_name_has_no_target() {
         let cwd = tempfile::tempdir().expect("tempdir");
-        assert_eq!(watch_target(Path::new(".."), cwd.path()), None);
+        assert_eq!(watch_target(Path::new(".."), cwd.path()).expect("the directory exists"), None);
+    }
+
+    #[test]
+    fn a_refused_directory_is_a_problem_until_the_platform_takes_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = canonical(&dir);
+        let targets = Targets::new(&[Some(root.join("file"))], &root);
+        let mut watcher = PlatformWatch { refuse: Some(root.clone()), ..Default::default() };
+        let mut subscribed = BTreeSet::new();
+        let refused = update_watches(&mut watcher, &targets, &mut subscribed);
+        let [reason] = &unseen(&targets, &refused)[..] else { panic!("one reason") };
+        assert!(reason.contains("subscription refused"), "{reason}");
+        assert!(reason.contains(&*root.file_name().expect("a name").to_string_lossy()), "{reason}");
+        let refused = update_watches(&mut watcher, &targets, &mut subscribed);
+        assert_eq!(unseen(&targets, &refused), [""; 0]);
+    }
+
+    #[test]
+    fn a_file_in_a_missing_directory_is_no_problem() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let targets = Targets::new(&[Some(dir.path().join("gone").join("file"))], dir.path());
+        assert_eq!(targets.directories(), BTreeSet::new());
+        assert_eq!(unseen(&targets, &[]), [""; 0]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_does_not_resolve_is_one_problem_for_both_sides() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let link = dir.path().join("loop");
+        std::os::unix::fs::symlink(&link, &link).expect("symlink");
+        let path = link.join("file");
+        let targets = Targets::new(&[Some(path.clone()), Some(path.clone())], dir.path());
+        let [reason] = &unseen(&targets, &[])[..] else { panic!("one reason") };
+        assert!(reason.starts_with(&format!("{}: ", path.display())), "{reason}");
     }
 }

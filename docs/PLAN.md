@@ -34,8 +34,7 @@ Another GPUI application can open the windows in its own process through `triad-
 Performance has the highest priority.
 
 1. `SharedCheck` has one use, the colours of an input. Measure whether its `Relay` can go.
-2. Bring each window to the rules of `STYLE.md` § Errors (§3.4).
-3. Prepare 1.0.
+2. Prepare 1.0.
 
 Dependency upgrades follow `jj-upgrade.md` and `gpui-kit-upgrade.md`. `script/check-pins` compares the jj-lib and gpui-kit pins with crates.io. Optional work in §3.3 goes into this list only for a reported need, a bug that a test shows, or a measured cost. At the request of the owner, VoiceOver and part J stay postponed.
 
@@ -100,19 +99,6 @@ The items have no sequence. An item moves to §2 when a user need, a bug that a 
 | git resolve-undo records | A gix writer that keeps and writes `REUC` | `gix-issues.md` |
 
 Performance work starts only after a measured failure. Error-type cleanup occurs together with work in the affected path. Neither is a separate task for the whole project.
-
-### 3.4 Messages that do not follow the style rules
-
-`STYLE.md` § Errors gives the place of each message. These messages have a different place now:
-
-| Window | Message | Now | Work |
-|---|---|---|---|
-| Merge | A search in the inputs that fails | `No matches` | Error next to the field |
-| Merge, diff | A file watch that stops, or line origins that cannot be read | Log only | Status bar |
-| Diff | A snapshot or a read of a file that fails | Banner | Status bar |
-| Split, absorb | A file whose panes cannot load | Muted text | Alert text |
-
-`triad_embed::diff_view` has no status bar, so it must give its later problems to the host.
 
 ## 4. Maintenance
 

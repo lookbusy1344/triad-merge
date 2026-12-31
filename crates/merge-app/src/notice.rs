@@ -4,18 +4,20 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Action, App, ClickEvent, ClipboardItem, Context, Div, FocusHandle, InteractiveElement as _,
-    KeyBinding, ParentElement as _, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, actions, deferred,
-    div, px,
+    Action, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FocusHandle,
+    InteractiveElement as _, IntoElement as _, KeyBinding, MouseButton, ParentElement as _, Pixels,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, actions, deferred, div, px,
 };
 
 use crate::diff_window::DIFF_CONTEXT;
 use crate::elevation::{self, Elevation};
 use crate::tool_window::{self, Note};
 use crate::window::WINDOW_CONTEXT;
-use crate::{Finish, alert, button, strings};
+use crate::{Finish, alert, button, strings, tooltip};
+use merge_core::diff2::Side;
 
 /// The text of the failure of a tool window.
 pub const FAILURE_ID: &str = "failure";
@@ -31,6 +33,8 @@ const WIDTH: Pixels = px(448.);
 const MARGIN: Pixels = px(12.);
 /// The most height of the text, as a share of the window. A longer text scrolls.
 const TEXT_SHARE: f32 = 0.6;
+/// The most width of a problem in the status bar, so that the other items keep their space.
+const ITEM_WIDTH: Pixels = px(320.);
 
 actions!(triad_notice, [GoToNotification, CloseNotification]);
 
@@ -61,6 +65,49 @@ pub enum Work {
     Record,
     FileDialog,
     Settings,
+    /// A problem of the status bar, which the user opened to read all of it.
+    Lasting(Lasting),
+}
+
+/// A problem that stays until its cause goes away. The status bar shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lasting {
+    /// The window does not see all changes on disk.
+    Watch,
+    /// OUTPUT cannot be read, so changes to it go unseen.
+    Output,
+    /// Lines or headings do not show their commits.
+    Origins,
+    /// jj did not record the last save.
+    Snapshot,
+    /// The changed file of a side of a diff cannot be read.
+    Read(Side),
+}
+
+impl Lasting {
+    /// The element ID of the item in the status bar.
+    #[must_use]
+    pub const fn item_id(self) -> &'static str {
+        match self {
+            Self::Watch => "watch-problem",
+            Self::Output => "output-problem",
+            Self::Origins => "origins-problem",
+            Self::Snapshot => "snapshot-problem",
+            Self::Read(Side::Left) => "read-problem-left",
+            Self::Read(Side::Right) => "read-problem-right",
+        }
+    }
+
+    const fn card_ids(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Output => ("output-card", "output-card-copy", "output-card-close"),
+            Self::Watch => ("watch-card", "watch-card-copy", "watch-card-close"),
+            Self::Origins => ("origins-card", "origins-card-copy", "origins-card-close"),
+            Self::Snapshot => ("snapshot-card", "snapshot-card-copy", "snapshot-card-close"),
+            Self::Read(Side::Left) => ("left-card", "left-card-copy", "left-card-close"),
+            Self::Read(Side::Right) => ("right-card", "right-card-copy", "right-card-close"),
+        }
+    }
 }
 
 /// The element IDs of the parts of a card.
@@ -80,12 +127,14 @@ impl Work {
             Self::Copy => ("copy-failed", "copy-failed-copy", "copy-failed-close"),
             Self::Record => ("record-failed", "record-failed-copy", "record-failed-close"),
             Self::FileDialog => ("dialog-failed", "dialog-failed-copy", "dialog-failed-close"),
+            Self::Lasting(problem) => problem.card_ids(),
             Self::Settings => ("settings-failed", "settings-failed-copy", "settings-failed-close"),
         };
         CardIds { text, copy, close }
     }
 }
 
+#[derive(Clone)]
 struct Failure {
     work: Work,
     reason: SharedString,
@@ -106,6 +155,8 @@ impl FileDialogError {
 /// The failures that a window shows as cards, oldest first.
 pub(crate) struct Cards {
     failures: Vec<Failure>,
+    /// The problems of the status bar. The opener does not get them.
+    lasting: Vec<(Lasting, SharedString)>,
     /// Takes each failure that the user did not close when the window goes.
     finish: Finish,
     focus: FocusHandle,
@@ -117,7 +168,14 @@ pub(crate) struct Cards {
 
 impl Cards {
     pub(crate) fn new(finish: Finish, home: FocusHandle, cx: &mut App) -> Self {
-        Self { failures: Vec::new(), finish, focus: cx.focus_handle(), home, back: None }
+        Self {
+            failures: Vec::new(),
+            lasting: Vec::new(),
+            finish,
+            focus: cx.focus_handle(),
+            home,
+            back: None,
+        }
     }
 
     /// Show why `work` failed, in place of its last failure.
@@ -131,7 +189,9 @@ impl Cards {
     /// Remove the card of `work`, which the user closed or starts again.
     pub(crate) fn clear(&mut self, work: Work) {
         for read in self.failures.extract_if(.., |failure| failure.work == work) {
-            self.finish.problem_answered(&read.reason);
+            if !matches!(work, Work::Lasting(_)) {
+                self.finish.problem_answered(&read.reason);
+            }
         }
     }
 
@@ -139,7 +199,66 @@ impl Cards {
         self.failures.iter().find(|failure| failure.work == work).map(|failure| &failure.reason)
     }
 
+    /// Show `reason` in the status bar until [`Self::end`].
+    pub(crate) fn stay(&mut self, problem: Lasting, reason: impl Into<SharedString>) {
+        self.end(problem);
+        self.lasting.push((problem, reason.into()));
+    }
+
+    /// Show `reason` in the status bar, or end `problem` without one.
+    pub(crate) fn set(&mut self, problem: Lasting, reason: Option<SharedString>) {
+        match reason {
+            Some(reason) => self.stay(problem, reason),
+            None => self.end(problem),
+        }
+    }
+
+    /// Show `problems` in the status bar, each different one on its own line, or end `problem`
+    /// without one.
+    pub(crate) fn stay_if_any(
+        &mut self,
+        problem: Lasting,
+        problems: &[String],
+        say: fn(&str) -> SharedString,
+    ) {
+        let mut each: Vec<&str> = Vec::with_capacity(problems.len());
+        for text in problems {
+            if !each.contains(&text.as_str()) {
+                each.push(text);
+            }
+        }
+        self.set(problem, (!each.is_empty()).then(|| say(&each.join("\n"))));
+    }
+
+    /// The cause of `problem` went away.
+    pub(crate) fn end(&mut self, problem: Lasting) {
+        self.clear(Work::Lasting(problem));
+        self.lasting.retain(|(held, _)| *held != problem);
+    }
+
+    /// Why `problem` shows in the status bar, if it does.
+    pub(crate) fn lasting(&self, problem: Lasting) -> Option<&SharedString> {
+        self.lasting.iter().find(|(held, _)| *held == problem).map(|(_, reason)| reason)
+    }
+
+    /// Show the full text of `problem` on a card.
+    fn open(&mut self, problem: Lasting) {
+        let work = Work::Lasting(problem);
+        if self.reason(work).is_none()
+            && let Some(reason) = self.lasting(problem).cloned()
+        {
+            self.failures.push(Failure { work, reason });
+        }
+    }
+
+    /// Give the focus to the cards. Without a failure, the problems of the status bar open.
     fn go(&mut self, window: &mut Window, cx: &mut App) {
+        if self.failures.is_empty() {
+            let problems: Vec<_> = self.lasting.iter().map(|(problem, _)| *problem).collect();
+            for problem in problems {
+                self.open(problem);
+            }
+        }
         if self.failures.is_empty() {
             return;
         }
@@ -212,6 +331,10 @@ pub(crate) fn over<V: 'static>(
             cards(this).fail(Work::Settings, failed.reason.clone());
             cx.notify();
         }));
+    let frame = frame.on_action(cx.listener(move |this, _: &GoToNotification, window, cx| {
+        cards(this).go(window, cx);
+        cx.notify();
+    }));
     let Some(newest) = shown.failures.last().map(|failure| failure.work) else { return frame };
     let close = move |work| {
         cx.listener(move |this, _: &CloseNotification, window, cx| {
@@ -239,11 +362,51 @@ pub(crate) fn over<V: 'static>(
             card(failure, dismiss, window, cx).on_action(close(work))
         }));
     frame
-        .on_action(cx.listener(move |this, _: &GoToNotification, window, cx| {
-            cards(this).go(window, cx);
-        }))
         // Over the parts that the window adds to the frame later, such as a footer.
         .child(deferred(stack))
+}
+
+/// The problems of `shown` as items of a status bar: a warning icon and as much of the text as
+/// fits. The tooltip has all of it, and a click opens it on a card.
+pub(crate) fn status_items<V: 'static>(
+    cards: fn(&mut V) -> &mut Cards,
+    shown: &Cards,
+    cx: &Context<V>,
+) -> Vec<AnyElement> {
+    let theme = cx.theme();
+    let item = |(problem, reason): &(Lasting, SharedString)| {
+        let problem = *problem;
+        let item = div()
+            .id(problem.item_id())
+            .test_support()
+            .role(Role::Button)
+            .aria_label(reason.clone())
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .max_w(ITEM_WIDTH)
+            .px_1()
+            .rounded(theme.radius)
+            .hover(|item| item.bg(theme.accent))
+            // The editor keeps the focus.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cards(this).open(problem);
+                cx.notify();
+            }))
+            .child(Icon::new(IconName::TriangleAlert).xsmall().text_color(theme.warning))
+            .child(div().min_w_0().truncate().child(first_line(reason)));
+        // The tooltip has the text of the card and would cover it.
+        let is_open = shown.reason(Work::Lasting(problem)).is_some();
+        item.when(!is_open, |item| item.tooltip(tooltip::build(reason.clone()))).into_any_element()
+    };
+    shown.lasting.iter().map(item).collect()
+}
+
+/// The status bar is one line tall.
+fn first_line(text: &SharedString) -> SharedString {
+    text.lines().next().unwrap_or_default().to_owned().into()
 }
 
 fn card(
@@ -327,8 +490,11 @@ mod tests {
                 window,
                 cx,
             );
+            let items =
+                status_items(|this: &mut Self| &mut this.notice.cards, &self.notice.cards, cx);
             // A window adds parts, such as a footer, after the card.
-            root.children(self.is_covered.then(|| div().absolute().inset_0().occlude()))
+            root.children(items)
+                .children(self.is_covered.then(|| div().absolute().inset_0().occlude()))
         }
     }
 
@@ -541,5 +707,58 @@ mod tests {
         let id = Work::Settings.ids().text;
         let label = act(cx, window, |window, _| window.find(id).label().map(str::to_owned));
         assert_eq!(label.as_deref(), Some("no text editor"));
+    }
+
+    /// A long problem of two lines, which the status bar cuts.
+    fn stay(cx: &mut TestAppContext, tool: &Entity<Tool>, reason: &str) {
+        tool.update(cx, |tool, cx| {
+            tool.notice.set(None);
+            tool.notice.cards.stay(Lasting::Watch, reason.to_owned());
+            cx.notify();
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_lasting_problem_opens_on_a_card_and_ends_with_its_cause(cx: &mut TestAppContext) {
+        let Opened { window, tool, finish, problems } = open(cx, VIEW, REASON);
+        let long = format!("{}\nthe second line", "a long reason ".repeat(40));
+        stay(cx, &tool, &long);
+        let item = Lasting::Watch.item_id();
+        assert!(bounds(cx, window, item).size.width <= px(320.));
+        let card = Work::Lasting(Lasting::Watch).ids();
+        for key in ["escape", "f6", "escape"] {
+            act(cx, window, |window, cx| window.click(item, cx));
+            let label =
+                act(cx, window, |window, _| window.find(card.text).label().map(str::to_owned));
+            assert_eq!(label.as_deref(), Some(&*long));
+            act(cx, window, |window, cx| window.press(key, cx));
+        }
+        assert!(act(cx, window, |window, _| window.try_find(card.text).is_none()));
+        assert!(act(cx, window, |window, _| window.try_find(item).is_some()), "the cause stays");
+        // F6 opens it too, and the end of the cause takes both away.
+        act(cx, window, |window, cx| window.press("f6", cx));
+        assert!(act(cx, window, |window, _| window.try_find(card.text).is_some()));
+        tool.update(cx, |tool, cx| {
+            tool.notice.cards.end(Lasting::Watch);
+            cx.notify();
+        });
+        assert!(act(cx, window, |window, _| window.try_find(card.text).is_none()));
+        assert!(act(cx, window, |window, _| window.try_find(item).is_none()));
+        cx.update(|cx| finish.call(ExitCode::Resolved, cx));
+        assert_eq!(*problems.borrow(), [""; 0]);
+    }
+
+    #[gpui_kit::test]
+    fn problems_of_one_cause_show_each_text_one_time(cx: &mut TestAppContext) {
+        let Opened { tool, .. } = open(cx, VIEW, REASON);
+        let say = |text: &str| SharedString::from(format!("why: {text}"));
+        let problems = ["a", "b", "a"].map(str::to_owned);
+        tool.update(cx, |tool, _| {
+            let cards = &mut tool.notice.cards;
+            cards.stay_if_any(Lasting::Origins, &problems, say);
+            assert_eq!(cards.lasting(Lasting::Origins).map(AsRef::as_ref), Some("why: a\nb"));
+            cards.stay_if_any(Lasting::Origins, &[], say);
+            assert_eq!(cards.lasting(Lasting::Origins), None);
+        });
     }
 }

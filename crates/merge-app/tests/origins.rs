@@ -12,6 +12,7 @@ use merge_app::diff_window::{
     DIFF_DEBOUNCE, DiffFile, DiffLookup, DiffSettings, DiffWindow, Origin as DiffOrigin, pane_id,
 };
 use merge_app::dir_window::{self, DirStart, Source as DirSource};
+use merge_app::notice::Lasting;
 use merge_app::origin_column::{
     OriginCell, RevisionChip, Visibility, label_chip_id, label_line_id,
 };
@@ -435,6 +436,26 @@ fn the_diff_window_reads_origins_from_the_repository_handed_to_it(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn origins_that_cannot_be_read_show_why_in_the_status_bar(cx: &mut TestAppContext) {
+    let gone = "1".repeat(40);
+    let fixture = worked_on();
+    let path = fixture.root().join(PATH).into_std_path_buf();
+    let right =
+        DiffFile { origin: DiffOrigin::File(path.clone()), text: text(WORKING), read_only: false };
+    let lookup = DiffLookup::Native {
+        repo: Handoff::new(RunRepository::of_file(&path)),
+        path,
+        rev: Some(vcs::RevSpec::Commit(vcs::CommitId::new(gone.clone()))),
+    };
+    let d = open_diff(cx, DiffFile::revision(text(TWO), "gone"), right, lookup);
+    settle(cx);
+    assert_eq!(
+        crate::common::label(cx, d.window, Lasting::Origins.item_id()),
+        format!("Cannot read the line origins: unknown revision {gone}")
+    );
+}
+
+#[gpui_kit::test]
 fn a_diff_outside_any_repository_shows_no_origins(cx: &mut TestAppContext) {
     let outside = tempfile::tempdir().expect("a temporary directory");
     let paths = ["left.txt", "right.txt"].map(|name| outside.path().join(name));
@@ -453,6 +474,8 @@ fn a_diff_outside_any_repository_shows_no_origins(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(summaries(cx, &d.view, Side::Left), [None, None]);
     assert_eq!(summaries(cx, &d.view, Side::Right), [None, None]);
+    let item = Lasting::Origins.item_id();
+    assert!(!crate::common::shown(cx, d.window, item), "no failure");
     assert_eq!(d.finished.codes(), [], "the window stays open");
 }
 

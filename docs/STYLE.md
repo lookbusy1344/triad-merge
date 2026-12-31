@@ -66,6 +66,7 @@ The place of a message tells what it is about, as in Zed and quickjj.
 - **Reason:** give the full reason. If the place cuts the text, one action shows all of it. The user can copy each error.
 - **Field:** the user corrects the error in that field, so the text stays there. A card puts the reason far from the field.
 - **Cancel:** a file dialog that fails is a failure, not a cancel.
+- **Prompt:** use `alert::ask`. It adds Copy Message after the answers.
 - **Log:** work that the user started never fails only in the log.
 - **Close:** if a write fails while a close waits, the window stays open with the reason. Never report success for a write that failed.
 - **Host:** `End::problems` of `triad-embed` holds each problem that the user did not read. The user read a message when they closed it or answered it. A message that is still open when its window goes counts as not read.
@@ -272,6 +273,8 @@ Where triad draws the frame, it adds the frame of gpui-component (a 20 px shadow
 ## Status bar
 
 The merge and diff windows end in `status_bar::bar`, after the `StatusBar` of Zed. It is 24 px tall, under a 1 px `border` outside its height, across the window, on the shade (§ Surfaces). Its text is 12 px on 16 px lines in the UI font, muted, 8 px in from the sides. Its items are 8 px apart. An item that warns, such as mixed line endings, has its own colour.
+
+A problem that stays (§ Place of a message) is an item of `notice::status_items`: a 12 px warning icon in `warning`, then the first line of the text in the muted colour of the bar. The item is at most 320 px wide, so that the other items keep their space, and its text ends in an ellipsis. It has the `accent` fill on hover. A click opens a card with the full text, and F6 opens the cards of all these problems if no other card is open. The tooltip has the full text, but it does not show while the card is open.
 
 ## Spacing
 

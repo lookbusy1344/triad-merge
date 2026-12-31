@@ -21,6 +21,9 @@ no-matches = 일치 항목 없음
 close = 닫기
 copy-message = 메시지 복사
 file-dialog-failed = 파일 대화 상자를 표시할 수 없습니다: { $error }
+input-search-failed = 검색할 수 없습니다: { $error }
+origins-failed = 줄의 출처를 읽을 수 없습니다: { $error }
+watch-failed = 디스크의 변경을 감시할 수 없습니다: { $error }
 settings-errors = 설정 파일에 오류가 있습니다: { $errors }
 
 ## Save, cancel and restore questions

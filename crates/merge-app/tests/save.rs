@@ -651,3 +651,20 @@ fn the_toolbars_save_is_an_icon_button(cx: &mut TestAppContext) {
     });
     assert_eq!(size, gpui_kit::size(ICON_BUTTON, ICON_BUTTON));
 }
+
+#[gpui_kit::test]
+fn copy_message_copies_the_reason_and_keeps_the_answers(cx: &mut TestAppContext) {
+    let (_dir, output, window, finished) = setup_failing(cx, clean());
+    press(cx, window, "secondary-q");
+    let asked = cx.pending_prompt().expect("an alert");
+    cx.simulate_prompt_answer("Copy Message");
+    cx.run_until_parked();
+    let copied = cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text());
+    assert_eq!(copied.as_ref(), Some(&asked.1));
+    assert_eq!(cx.pending_prompt(), Some(asked), "the question stays");
+    assert_eq!(finished.codes(), []);
+    make_output_dir(&output);
+    cx.simulate_prompt_answer(TRY_AGAIN);
+    cx.run_until_parked();
+    assert_eq!(finished.codes(), [ExitCode::Resolved]);
+}

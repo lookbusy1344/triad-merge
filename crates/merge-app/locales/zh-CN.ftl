@@ -21,6 +21,9 @@ no-matches = 无匹配
 close = 关闭
 copy-message = 复制消息
 file-dialog-failed = 无法显示文件对话框：{ $error }
+input-search-failed = 无法搜索：{ $error }
+origins-failed = 无法读取行来源：{ $error }
+watch-failed = 无法监视磁盘上的更改：{ $error }
 settings-errors = 配置文件有错误：{ $errors }
 
 ## Save, cancel and restore questions

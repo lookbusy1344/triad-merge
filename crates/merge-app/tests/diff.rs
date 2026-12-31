@@ -19,8 +19,9 @@ use gpui_kit::{
 use merge_app::ExitCode;
 use merge_app::diff_window::{
     DIFF_DEBOUNCE, DIFF_GUTTER_ID, DIFF_RULER_ID, DiffFile, DiffSettings, DiffWindow, Origin,
-    copy_id, move_pill_id, pane_id, read_failed_banner_id,
+    copy_id, move_pill_id, pane_id,
 };
+use merge_app::notice::Lasting;
 use merge_app::toolbar::Tool;
 use merge_config::settings::{Collapsing, DiffLayout};
 use merge_core::diff2::{Kind2, Region2, Side};

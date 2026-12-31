@@ -21,6 +21,9 @@ no-matches = 無相符項目
 close = 關閉
 copy-message = 複製訊息
 file-dialog-failed = 無法顯示檔案對話方塊：{ $error }
+input-search-failed = 無法搜尋：{ $error }
+origins-failed = 無法讀取行來源：{ $error }
+watch-failed = 無法監視磁碟上的變更：{ $error }
 settings-errors = 設定檔有錯誤：{ $errors }
 
 ## Save, cancel and restore questions

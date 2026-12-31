@@ -20,6 +20,7 @@ use merge_core::merge3::Source;
 use merge_view::origin::{OriginKey, Origins, gutter_id, revision_heading, shown_kind};
 use vcs::{Annotation, ChangeInfo, IdKind, LineOrigin, VcsError};
 
+use crate::error_text::describe;
 use crate::id_chip::{CopyIds, FullId, ShortId, chip_width, copyable, series_chip, series_line};
 use crate::pick_list::marked;
 use crate::strings;
@@ -392,31 +393,37 @@ impl OriginColumn {
         }
     }
 
-    /// Show each input's annotation, in the order of `sources`. An input that cannot be
-    /// annotated shows no origins, and says why in the log.
+    /// Show each input's annotation, in the order of `sources`, and give the reason of each
+    /// input that cannot be annotated. It shows no origins.
     pub(crate) fn annotated(
         &mut self,
         sources: impl IntoIterator<Item = Source>,
         annotations: Annotated,
-    ) {
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
         for (source, annotation) in sources.into_iter().zip(annotations) {
             match annotation {
                 Ok(Some(annotation)) => self.set(source, annotation),
                 Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(%error, ?source, "cannot annotate an input; it shows no origins");
+                    problems.push(describe(&error));
                 }
             }
         }
+        problems
     }
 
-    /// Take the commit each input shows, in the order of `sources`, for the headings.
+    /// Take the commit each input shows, in the order of `sources`, for the headings, and give
+    /// the reason of each one that cannot be read.
     pub(crate) fn described(
         &mut self,
         sources: impl IntoIterator<Item = Source>,
         described: Described,
-    ) {
-        self.revisions = revisions(sources, described).collect();
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        self.revisions = revisions(sources, described, &mut problems);
+        problems
     }
 
     /// The cell of `source`'s line `line`; none for a filler row or a line without an
@@ -510,21 +517,31 @@ impl OriginColumn {
     }
 }
 
-/// The commits `described` names, each with its input from `inputs`; an input whose commit
-/// cannot be read shows none.
-fn revisions(
+/// Whether `error` tells that the files of the window are in no repository. Such files have no
+/// origins, which is no failure.
+pub(crate) fn is_outside_repository(error: &VcsError) -> bool {
+    matches!(
+        error,
+        VcsError::NotARepository(_) | VcsError::OutsideRepository(_) | VcsError::NoWorkingCopy(_)
+    )
+}
+
+/// The commits `described` names, each with its input from `inputs`. An input whose commit
+/// cannot be read shows none and adds its reason to `problems`.
+fn revisions<C: FromIterator<(Source, LineOrigin)>>(
     inputs: impl IntoIterator<Item = Source>,
     described: Described,
-) -> impl Iterator<Item = (Source, LineOrigin)> {
-    inputs.into_iter().zip(described).filter_map(|(input, described)| {
-        described
-            .inspect_err(|error| {
-                tracing::warn!(%error, ?input, "cannot read an input's commit; its heading names none");
-            })
-            .ok()
-            .flatten()
-            .map(|origin| (input, origin))
-    })
+    problems: &mut Vec<String>,
+) -> C {
+    let named = |(input, described): (Source, Result<Option<LineOrigin>, _>)| match described {
+        Ok(origin) => origin.map(|origin| (input, origin)),
+        Err(error) => {
+            tracing::warn!(%error, ?input, "cannot read an input's commit; its heading names none");
+            problems.push(describe(&error));
+            None
+        }
+    };
+    inputs.into_iter().zip(described).filter_map(named).collect()
 }
 
 /// The heading of a pane titled `title` whose input shows the commit `revision`, its chip

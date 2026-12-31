@@ -20,6 +20,9 @@ no-matches = Keine Treffer
 close = Schließen
 copy-message = Meldung kopieren
 file-dialog-failed = Der Dateidialog kann nicht angezeigt werden: { $error }
+input-search-failed = Suche nicht möglich: { $error }
+origins-failed = Die Zeilenherkunft kann nicht gelesen werden: { $error }
+watch-failed = Änderungen auf dem Datenträger können nicht überwacht werden: { $error }
 settings-errors = Die Konfigurationsdatei hat Fehler: { $errors }
 
 ## Save, cancel and restore questions

@@ -8,7 +8,8 @@ use merge_view::rows::RowIx;
 use merge_view::search::{self, Case, Hit};
 
 use crate::input_find::{self, Step};
-use crate::{Find, ignore_closed_view};
+use crate::{Find, ignore_closed_view, strings};
+use gpui_kit::component::ActiveTheme as _;
 
 use super::{Found, Keep, MergeWindow};
 
@@ -83,8 +84,9 @@ impl MergeWindow {
                     // A later search, or closing the search, stopped this one.
                     Ok(None) => return,
                     Err(error) => {
-                        tracing::warn!(%error, "the input search found nothing");
-                        Vec::new()
+                        let reason = strings::input_search_failed(&error.to_string());
+                        this.input_find.fail(search, reason);
+                        return cx.notify();
                     }
                 };
                 let doc = this.session.document();
@@ -112,6 +114,7 @@ impl MergeWindow {
 
     /// Each input pane's search controls, while the result's search runs.
     pub(super) fn input_controls(&self, cx: &mut Context<Self>) -> Vec<Option<AnyElement>> {
+        let danger = cx.theme().danger;
         (0..self.headings.len())
             .map(|pane| {
                 let title = &self.headings[pane].title;
@@ -121,7 +124,7 @@ impl MergeWindow {
                 let next = cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.step_input_match(pane, Step::Next, cx);
                 });
-                input_find::controls(&self.input_find, pane, title, previous, next)
+                input_find::controls(&self.input_find, pane, title, danger, previous, next)
                     .map(IntoElement::into_any_element)
             })
             .collect()

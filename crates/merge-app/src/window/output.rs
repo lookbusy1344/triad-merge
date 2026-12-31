@@ -5,6 +5,7 @@ use std::path::Path;
 use gpui_kit::{AppContext as _, Context, PromptLevel, SharedString, Window};
 
 use crate::file_watch;
+use crate::notice::Lasting;
 use crate::output_watch::OutputWatch;
 use crate::strings::prompt;
 use crate::{ignore_closed_view, strings};
@@ -25,7 +26,11 @@ impl MergeWindow {
             let changed = |this: &mut Self, _: usize, window: &mut Window, cx: &mut Context<_>| {
                 this.output_disk_changed(window, cx);
             };
-            file_watch::watch(&[Some(path)], cwd, changed, window, cx)
+            let health = |this: &mut Self, reason, cx: &mut Context<_>| {
+                this.cards.set(Lasting::Watch, reason);
+                cx.notify();
+            };
+            file_watch::watch(&[Some(path)], cwd, changed, health, window, cx)
         });
         Some(OutputWatch::new(path, watch))
     }
@@ -42,6 +47,8 @@ impl MergeWindow {
             ignore_closed_view(this.update(cx, |this, cx| {
                 if let Some(watch) = &mut this.output_watch {
                     watch.stamped(generation, stamp);
+                    let unread = watch.unread().map(strings::watch_failed);
+                    this.cards.set(Lasting::Output, unread);
                 }
                 cx.notify();
             }));

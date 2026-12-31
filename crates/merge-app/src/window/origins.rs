@@ -11,8 +11,11 @@ use merge_session::origin;
 use merge_view::rows::{self, Row, RowIx};
 use vcs::VcsError;
 
+use crate::error_text::describe;
+use crate::notice::Lasting;
+use crate::origin_column::is_outside_repository;
 use crate::origin_column::{Annotated, Described, OriginCell, RevisionChip, RowOrigin, Stem};
-use crate::{ToggleOriginColumn, ignore_closed_view};
+use crate::{ToggleOriginColumn, ignore_closed_view, strings};
 
 use super::{MergeWindow, OriginLookup};
 
@@ -49,13 +52,18 @@ impl MergeWindow {
             Ok(found) => found,
             Err(error) => {
                 tracing::warn!(%error, "cannot find the inputs' line origins; none show");
+                if !is_outside_repository(&error) {
+                    self.cards.stay(Lasting::Origins, strings::origins_failed(&describe(&error)));
+                    cx.notify();
+                }
                 return;
             }
         };
         let sources = || origin::merge_inputs(self.session.document().inputs()).map(|(s, _)| s);
         let sources: Vec<Source> = sources().collect();
-        self.origin_column.described(sources.iter().copied(), described);
-        self.origin_column.annotated(sources, annotations);
+        let mut problems = self.origin_column.described(sources.iter().copied(), described);
+        problems.extend(self.origin_column.annotated(sources, annotations));
+        self.cards.stay_if_any(Lasting::Origins, &problems, strings::origins_failed);
         self.refresh_result_labels(None, cx);
         cx.notify();
     }

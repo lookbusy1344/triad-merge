@@ -18,8 +18,9 @@ mod jj_repo {
     use merge_app::file_list::{LIST_ID, count_id, dot_id, file_id, rest_count_id};
     use merge_app::split_window::{
         self, ABSORB_ID, ADD_ID, COMMITS_COUNT_ID, COMMITS_ID, CURRENT_ID, HUNKS_ID, KEEP_ID,
-        PLACEMENT_ID, Proposal, REASON_ID, REFRESH_ID, SAVE_ID, SPLIT_ID, SUMMARY_ID, SplitStart,
-        SplitWindow, UNDO_ID, commit_id, description_id, remove_id, saved_id,
+        PANES_NOTE_ID, PLACEMENT_ID, Proposal, REASON_ID, REFRESH_ID, SAVE_ID, SPLIT_ID,
+        SUMMARY_ID, SplitStart, SplitWindow, UNDO_ID, commit_id, description_id, remove_id,
+        saved_id,
     };
     use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff2::Side;
@@ -125,6 +126,49 @@ mod jj_repo {
         let expected = format!("Split into commits · {}", &at[..vcs_jj::SHORT_ID]);
         let mut visual = gpui_kit::VisualTestContext::from_window(started.window, cx);
         assert_eq!(visual.window_title(), Some(expected));
+    }
+
+    #[gpui_kit::test]
+    fn a_file_whose_panes_cannot_load_shows_the_reason_as_an_alert(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        // One byte past the limit.
+        let long = "x".repeat(1_048_577);
+        std::fs::write(fixture.root().join("b.txt"), long).expect("b.txt is written");
+        let limit = merge_content::ByteLimit::from_mib(1).expect("one MiB");
+        let discovery = merge_session::repository::Discovery::new(ConfigEnv::default());
+        let root = fixture.root().as_std_path();
+        let request = SplitRequest {
+            rev: None,
+            paths: &[],
+            commits: &[],
+            to: &[],
+            lines: &[],
+            placement: Placement::default(),
+            apply: false,
+            listed_at: None,
+        };
+        let listed = merge_session::jj_native::split(root, &[], &request, &discovery)
+            .expect("the changes of @ list");
+        let start = SplitStart {
+            cwd: fixture.root().as_std_path().to_owned(),
+            rev: None,
+            paths: Vec::new(),
+            listed: Some(listed),
+            proposal: None,
+            json: false,
+            settings: WindowSettings::default(),
+            discovery: discovery.with_limit(limit),
+        };
+        let started = crate::common::start_tool(cx, start, |start, exit, cx| {
+            split_window::start(start, |_| {}, exit, cx)
+        });
+        click(cx, started.window, file_id(1));
+        let role = crate::common::role(cx, started.window, PANES_NOTE_ID);
+        assert_eq!(role, Some(gpui_kit::Role::Alert));
+        assert_eq!(
+            label(cx, started.window, PANES_NOTE_ID),
+            "the file holds 1048577 bytes or more, past the 1 MiB limit (max-file-size-mib)"
+        );
     }
 
     /// The band behind `line`, from 0, of the shown file's `side` pane.

@@ -25,6 +25,9 @@ no-matches = No matches
 close = Close
 copy-message = Copy Message
 file-dialog-failed = Cannot show the file dialog: { $error }
+input-search-failed = Cannot search: { $error }
+origins-failed = Cannot read the line origins: { $error }
+watch-failed = Cannot watch for changes on disk: { $error }
 settings-errors = The config file has errors: { $errors }
 
 ## Save, cancel and restore questions

@@ -153,8 +153,8 @@ fn a_file_gone_from_disk_is_left_as_it_is(cx: &mut TestAppContext) {
 fn read_banner(cx: &mut TestAppContext, o: &Opened, side: Side) -> Option<String> {
     act(cx, o.window, |window, cx| {
         window.render_frame(cx);
-        window.try_find(read_failed_banner_id(side)).map(|banner| {
-            assert_eq!(banner.role(), Some(Role::Alert));
+        window.try_find(Lasting::Read(side).item_id()).map(|banner| {
+            assert_eq!(banner.role(), Some(Role::Button));
             banner.label().map_or_else(String::new, str::to_owned)
         })
     })

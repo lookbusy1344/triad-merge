@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use crate::elevation::{self, Elevation};
+use crate::strings;
 
 const ENTER: &str = "enter";
 const ESCAPE: &str = "escape";
@@ -58,7 +59,10 @@ fn answer(key: &str, buttons: &[PromptButton]) -> Option<usize> {
     match key {
         ENTER => (!buttons.is_empty()).then_some(0),
         ESCAPE => {
-            buttons.iter().position(PromptButton::is_cancel).or((buttons.len() == 1).then_some(0))
+            let copy = strings::copy_message();
+            let mut answers = (0..buttons.len()).filter(|&at| *buttons[at].label() != copy);
+            let only = answers.next().filter(|_| answers.next().is_none());
+            buttons.iter().position(PromptButton::is_cancel).or(only)
         }
         _ => None,
     }
@@ -206,6 +210,8 @@ mod tests {
     #[test]
     fn escape_closes_an_alert_with_one_button() {
         assert_eq!(answer(ESCAPE, &buttons(&[prompt::quit()])), Some(0));
+        let copy = buttons(&[prompt::quit(), strings::copy_message()]);
+        assert_eq!(answer(ESCAPE, &copy), Some(0), "Copy Message is no answer");
     }
 
     #[test]

@@ -557,12 +557,11 @@ impl MergeWindow {
         let answers = undone.answers();
         let labels: Vec<PromptButton> =
             answers.iter().map(|&answer| prompt::button(failed_label(answer))).collect();
-        let answer =
-            window.prompt(PromptLevel::Critical, &undone_title(undone), Some(&detail), &labels, cx);
+        let answer = crate::alert::ask(&undone_title(undone), &detail, labels, window, cx);
         let handle = window.window_handle();
         let finish = self.finish.clone();
         cx.spawn(async move |this, cx| {
-            let answer = answer.await.ok().and_then(|answer| answers.get(answer).copied());
+            let answer = answer.await.and_then(|answer| answers.get(answer).copied());
             let untold = finish.problem_answered(&detail);
             let next = ending::failure_answered(answer, undone, after);
             // Quit, or an alert that closed with its window, ends the session; so does a
@@ -589,13 +588,8 @@ impl MergeWindow {
     pub(super) fn fail(&self, detail: &str, window: &mut Window, cx: &mut Context<Self>) {
         tracing::error!(detail, "cannot save");
         self.finish.problem(detail);
-        let answer = window.prompt(
-            PromptLevel::Critical,
-            &prompt::cannot_write(),
-            Some(detail),
-            &[prompt::button(prompt::quit())],
-            cx,
-        );
+        let quit = vec![prompt::button(prompt::quit())];
+        let answer = crate::alert::ask(&prompt::cannot_write(), detail, quit, window, cx);
         let finish = self.finish.clone();
         cx.spawn(async move |_, cx| {
             // Quit, or the alert closing with the window, finishes alike.
