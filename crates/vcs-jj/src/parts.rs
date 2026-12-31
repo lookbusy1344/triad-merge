@@ -1,7 +1,7 @@
 //! The changes of a commit, a part of which goes to another commit or away: `jj squash -i` and
 //! `jj restore -i`, for a window in which the user selects the part.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures::StreamExt as _;
@@ -19,6 +19,7 @@ use vcs::{ChangeInfo, VcsError};
 
 use crate::absorb::check_written;
 use crate::native::{Mutated, Rewrite, current};
+use crate::split::confined;
 use crate::{JjRepository, backend};
 
 /// The operations that the writes record.
@@ -122,7 +123,9 @@ impl JjRepository {
     /// # Errors
     ///
     /// [`VcsError::Backend`] holding [`PartsError::ChangesMoved`] when the source has other
-    /// changes than `parts`; [`VcsError::UnknownRevision`] when a change is gone and
+    /// changes than `parts`, or [`vcs::split::SplitError::DraggedPath`] when a file and a
+    /// directory at one path would remove a file that `chosen` does not name;
+    /// [`VcsError::UnknownRevision`] when a change is gone and
     /// [`VcsError::AmbiguousRevision`] when it is divergent now; [`VcsError::Immutable`]; and
     /// the errors of a write.
     pub fn write_parts(
@@ -220,7 +223,7 @@ fn trees_of(repo: &dyn jj_lib::repo::Repo, commit: &Commit) -> Result<[MergedTre
     Ok([parents, commit.tree()])
 }
 
-/// `tree` with each of `versions` at its path.
+/// `tree` with each of `versions` at its path, and no other change.
 fn with_versions(
     store: &Store,
     tree: &MergedTree,
@@ -245,9 +248,11 @@ fn with_versions(
             builder.set_or_remove((*path).clone(), value.clone());
         }
     }
-    let tree = builder.write_tree().block_on().map_err(backend("writing a tree"))?;
-    check_written(&tree, &values)?;
-    Ok(tree)
+    let written = builder.write_tree().block_on().map_err(backend("writing a tree"))?;
+    check_written(&written, &values)?;
+    let named: HashSet<&RepoPath> = values.keys().map(AsRef::as_ref).collect();
+    confined(tree, &written, &named)?;
+    Ok(written)
 }
 
 fn stored(

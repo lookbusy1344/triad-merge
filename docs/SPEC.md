@@ -1099,6 +1099,7 @@ A host application (`docs/embedding.md`) opens this window on the changes of one
 - A save writes one jj operation, "move changes in triad" or "restore changes in triad", and ends the window. Save operates as Save and Exit, because the commits have new content after the write. A choice that changes nothing writes no operation.
 - A move that empties the source abandons it and joins the descriptions, as `jj squash` does.
 - When the changes of the source are different from those that the window shows, the save writes nothing. It says so, and the window stays open.
+- A file and a directory cannot be at one path. When a choice would thus remove a file that the window does not list, the save names that file and writes nothing. The window stays open.
 
 ### 7.6 git's index
 

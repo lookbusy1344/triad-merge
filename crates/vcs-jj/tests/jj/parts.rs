@@ -245,17 +245,85 @@ fn a_conflicted_path_and_a_large_file_are_left_out() {
 
     let fixture = Fixture::colocated();
     let base = fixture.commit("base\n", &[("a.txt", OLD)]);
-    let large = vec![b'x'; 1024 * 1024 + 1];
+    let large = vec![b'x'; LARGE];
     let high = fixture.commit_on(&[&base], "high\n", &[("a.txt", &large), ("new.txt", b"new\n")]);
     fixture.check_out(&[&high]);
     fixture.check_out_to_disk();
-    let access = Access { limit: ByteLimit::from_mib(1).expect("a limit"), ..Access::default() };
-    let mut repo = JjRepository::discover_with(fixture.root(), access)
-        .expect("a repository")
-        .with_config(ConfigEnv::default());
+    let mut repo = open_with_a_small_limit(&fixture);
     let parts = repo.parts(&high.commit, None, &[]).expect("the changes");
     assert_eq!(parts.skipped, [(path("a.txt"), PartSkipped::TooLarge)]);
     assert_eq!(parts.changes.len(), 1);
+}
+
+const LARGE: usize = 1024 * 1024 + 1;
+
+fn open_with_a_small_limit(fixture: &Fixture) -> JjRepository {
+    let access = Access { limit: ByteLimit::from_mib(1).expect("a limit"), ..Access::default() };
+    JjRepository::discover_with(fixture.root(), access)
+        .expect("a repository")
+        .with_config(ConfigEnv::default())
+}
+
+const LARGE_WOULD_CHANGE: &str =
+    "a/large would change too: move a file and the directory that replaces it together";
+
+/// The commit replaces the file `a` with a directory. One file there is not in the list, so the
+/// file `a` cannot take the place of the directory.
+#[test]
+fn a_restore_that_would_remove_a_skipped_file_is_refused() {
+    let large = vec![b'x'; LARGE];
+    let fixture = Fixture::colocated();
+    let base = fixture.commit("base\n", &[("a", b"file\n")]);
+    let source = fixture.commit_on(&[&base], "source\n", &[("a/b", b"b\n"), ("a/large", &large)]);
+    fixture.check_out(&[&source]);
+    fixture.check_out_to_disk();
+    let mut repo = open_with_a_small_limit(&fixture);
+    let parts = repo.parts(&source.commit, None, &[]).expect("the changes");
+    assert_eq!(parts.skipped, [(path("a/large"), PartSkipped::TooLarge)]);
+    let chosen = [(path("a"), file(b"file\n")), (path("a/b"), PathVersion::Absent)];
+    let reason = refusal(&fixture, || repo.write_parts(&parts, &chosen));
+    assert_eq!(reason, LARGE_WOULD_CHANGE);
+
+    // Without the file `a`, the rest of the choice goes in.
+    let chosen = [(path("a"), PathVersion::Absent), (path("a/b"), PathVersion::Absent)];
+    repo.write_parts(&parts, &chosen).expect("the write");
+    let names: Vec<_> = fixture.tree_text(&fixture.latest(&source)).into_keys().collect();
+    assert_eq!(names, ["a/large"]);
+}
+
+/// The commit replaces a directory with the file `a`. The removal of one file there is not in
+/// the list, so it stays in the source.
+#[test]
+fn a_move_that_would_remove_a_skipped_file_is_refused() {
+    let large = vec![b'x'; LARGE];
+    let fixture = Fixture::colocated();
+    let base = fixture.commit("base\n", &[("a/b", b"b\n"), ("a/large", &large)]);
+    let source = fixture.commit_on(&[&base], "source\n", &[("a", b"file\n")]);
+    fixture.check_out(&[&source]);
+    fixture.check_out_to_disk();
+    let mut repo = open_with_a_small_limit(&fixture);
+    let parts = repo.parts(&source.commit, Some(&base.commit), &[]).expect("the changes");
+    assert_eq!(parts.skipped, [(path("a/large"), PartSkipped::TooLarge)]);
+    let chosen = [(path("a"), file(b"file\n")), (path("a/b"), PathVersion::Absent)];
+    let reason = refusal(&fixture, || repo.write_parts(&parts, &chosen));
+    assert_eq!(reason, LARGE_WOULD_CHANGE);
+}
+
+/// The paths of the request hold `a/b` and not the file `a` that takes the place of `a/`.
+#[test]
+fn a_restore_that_would_remove_a_file_outside_the_paths_is_refused() {
+    let fixture = Fixture::colocated();
+    let base = fixture.commit("base\n", &[("a/b", b"b\n")]);
+    let source = fixture.commit_on(&[&base], "source\n", &[("a", b"file\n")]);
+    fixture.check_out(&[&source]);
+    fixture.check_out_to_disk();
+    let mut repo = open(&fixture);
+    let parts = repo.parts(&source.commit, None, &[path("a/b")]).expect("the changes");
+    let reason = refusal(&fixture, || repo.write_parts(&parts, &[(path("a/b"), file(b"b\n"))]));
+    assert_eq!(
+        reason,
+        "a would change too: move a file and the directory that replaces it together"
+    );
 }
 
 /// The reason of a refusal. The refusal must write no operation.
