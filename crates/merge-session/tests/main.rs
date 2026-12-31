@@ -13,6 +13,7 @@ mod git_select;
 mod install;
 mod native;
 mod origin;
+mod paths;
 mod rename_oracle;
 mod resolve;
 mod write_queue;

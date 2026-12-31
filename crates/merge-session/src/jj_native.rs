@@ -26,6 +26,7 @@ pub use vcs_jj::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitRequest, SplitState,
 };
 
+use crate::repo_path::relative_to;
 use crate::repository::Discovery;
 use crate::resolve::ResolveError;
 
@@ -263,7 +264,8 @@ pub fn file_history(
 /// # Errors
 ///
 /// As [`open`]; [`ResolveError::Vcs`] for a path outside the repository and as
-/// [`JjRepository::absorb`] fails.
+/// [`JjRepository::absorb`] fails; [`ResolveError::Read`] when a directory of a path cannot be
+/// read.
 pub fn absorb(
     cwd: &Path,
     paths: &[std::path::PathBuf],
@@ -284,7 +286,8 @@ pub fn absorb(
 ///
 /// [`ResolveError::NeedsJj`] for `request.rev` or [`Placement::Parallel`] in a git
 /// repository; [`ResolveError::Vcs`] outside any repository, for a path outside it, and as
-/// [`JjRepository::split`] or [`GitRepository::split`] fails.
+/// [`JjRepository::split`] or [`GitRepository::split`] fails; [`ResolveError::Read`] when a
+/// directory of a path cannot be read.
 pub fn split(
     cwd: &Path,
     paths: &[std::path::PathBuf],
@@ -310,23 +313,6 @@ pub fn split(
         .with_write_queue(discovery.write_queue());
     let relative = relative_to(&root, cwd, paths)?;
     Ok(repo.split(&SplitRequest { paths: &relative, ..*request })?)
-}
-
-/// Each of `paths`, relative to `cwd`, relative to `root`.
-pub(crate) fn relative_to(
-    root: &Utf8Path,
-    cwd: &Path,
-    paths: &[std::path::PathBuf],
-) -> Result<Vec<Utf8PathBuf>, VcsError> {
-    paths
-        .iter()
-        .map(|path| {
-            let file = crate::resolve::absolute(&cwd.join(path))?;
-            file.strip_prefix(root)
-                .map(Utf8Path::to_owned)
-                .map_err(|_| VcsError::OutsideRepository(file.clone()))
-        })
-        .collect()
 }
 
 /// Undo the absorb applied at operation `applied_at` in the jj repository holding `cwd`.

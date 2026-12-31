@@ -924,6 +924,8 @@ Commands built on what only jj records (§1.2). In a git repository each exits w
 
 `absorb` and `split` (§7.5.6) are one routing in jj, with two presets. They list the same changes of a source with the same numbers, and take the same choices of new commits and lines.
 
+A `PATH` goes by its names. A symbolic link is the link itself. A `PATH` behind a link on disk names the path in the commit, or in `HEAD` for `split` in git. On a disk that ignores case, a file or link has the name that the disk gives it.
+
 | | `absorb` | `split` |
 |---|---|---|
 | Source | `-r REV`, default `@` | `-r REV`, default `@` |
@@ -1095,6 +1097,7 @@ A host application (`docs/embedding.md`) opens this window on the changes of one
 
 - Every change starts kept. The note over the list names the commits by their change IDs. The panes are Parent and the change ID of the source.
 - With paths, the window lists only the files at or below one. A path in conflict, a submodule and a file past `max-file-size-mib` are left out. The note names each one and the reason.
+- A path goes by its names, as a `PATH` of `absorb` does (§7.5.3).
 - With nothing to choose, no window opens.
 - A save writes one jj operation, "move changes in triad" or "restore changes in triad", and ends the window. Save operates as Save and Exit, because the commits have new content after the write. A choice that changes nothing writes no operation.
 - A move that empties the source abandons it and joins the descriptions, as `jj squash` does.

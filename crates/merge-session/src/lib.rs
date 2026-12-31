@@ -26,6 +26,7 @@ pub mod origin;
 pub mod own_writes;
 pub mod recovery;
 pub mod replay;
+mod repo_path;
 pub mod repository;
 pub mod resolve;
 pub mod route_json;

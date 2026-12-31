@@ -23,6 +23,7 @@ use crate::edit::{self, Bits, Chosen, Lines, OnDisk, Target, Version};
 use crate::invocation::Edit;
 use crate::io::{ModeReader, WriteError};
 use crate::origin::jj_diff_copy;
+use crate::repo_path::PathError;
 use crate::{RIGHT, SessionError};
 
 /// The file jj writes into the trees after a change to say what the command does. jj removes
@@ -110,6 +111,15 @@ impl From<SelectError> for TreeError {
             SelectError::Overlap { file, below } => {
                 Self::Overlap { file: file.into_string(), below: below.into_string() }
             }
+        }
+    }
+}
+
+impl From<PathError> for TreeError {
+    fn from(error: PathError) -> Self {
+        match error {
+            PathError::Vcs(error) => Self::Vcs(error),
+            PathError::Read { path, source } => SessionError::Read { path, source }.into(),
         }
     }
 }

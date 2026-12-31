@@ -16,6 +16,7 @@ use crate::git_select::{Left, Selection, copy_out, new_copies};
 use crate::invocation::{Edit, SelectParts};
 use crate::io::WriteError;
 use crate::jj_native;
+use crate::repo_path::relative_to;
 use crate::repository::Discovery;
 
 /// The name of the form in an error.
@@ -55,7 +56,7 @@ pub fn open(
     let mut repo =
         jj_native::jj_at(cwd, discovery)?.ok_or(TreeError::NeedsJj { command: COMMAND })?;
     let root = vcs::Repository::root(&repo).to_owned();
-    let within = jj_native::relative_to(&root, cwd, &select.paths)?;
+    let within = relative_to(&root, cwd, &select.paths)?;
     let mut parts = repo.parts(&select.from, select.into.as_deref(), &within)?;
     let left = parts.skipped.iter().map(|(path, why)| Left { path: path.clone(), why: left(*why) });
     let left = left.collect();

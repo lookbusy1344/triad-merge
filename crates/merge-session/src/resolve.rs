@@ -21,6 +21,7 @@ use vcs_jj::{Freshness, Interdiff, JjRepository, NumberedLabel, Rewrite};
 
 use crate::backend;
 use crate::jj_native::EarlierSource;
+use crate::repo_path::PathError;
 use crate::repository::{Discovery, RunRepository};
 use crate::stamp::Stamp;
 use crate::{
@@ -643,6 +644,15 @@ pub enum ResolveError {
     /// A jj-native command run outside a jj repository (spec §1.2).
     #[error("{0} needs a jj repository")]
     NeedsJj(&'static str),
+}
+
+impl From<PathError> for ResolveError {
+    fn from(error: PathError) -> Self {
+        match error {
+            PathError::Vcs(error) => Self::Vcs(error),
+            PathError::Read { path, source } => Self::Read { path: lossy(&path), source },
+        }
+    }
 }
 
 impl ResolveError {
