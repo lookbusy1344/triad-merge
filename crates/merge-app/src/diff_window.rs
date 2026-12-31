@@ -32,11 +32,12 @@ use gpui_kit::component::input::{
 use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
-    App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity,
-    EventEmitter, Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, PromptLevel, Render, Role, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, TestSupportExt as _, Window, WindowOptions, canvas, div,
-    point, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, DispatchPhase, Div,
+    ElementId, Entity, EventEmitter, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
+    MouseDownEvent, ParentElement as _, Pixels, Point, PromptLevel, Render, Role, ScrollEvent,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, WindowOptions, canvas, div, point, prelude::FluentBuilder as _,
+    px,
 };
 use merge_config::settings::{Collapsing, Colours, DEFAULT_COLOURS, DiffLayout, Scrollbars};
 use merge_content::ByteLimit;
@@ -517,6 +518,8 @@ struct Reveal {
     top: f32,
     /// The carets moved to the start of a line, so the panes go back to the left edge.
     to_left_edge: bool,
+    /// The panes show the region, and go to it again in each frame until the wrap is complete.
+    placed: bool,
 }
 
 /// The view top a reload keeps (spec §6.1). Both panes take it once they lay out with the
@@ -1108,12 +1111,13 @@ impl DiffWindow {
     /// the view showed last.
     fn set_reveal(&mut self, region: RegionIx, to_left_edge: bool, cx: &App) {
         let reveal = match self.reveal {
-            Some(waiting) => Reveal {
-                region,
-                top: waiting.top,
-                to_left_edge: waiting.to_left_edge || to_left_edge,
-            },
-            None => Reveal { region, top: f32::from(self.shared_top(cx)), to_left_edge },
+            Some(waiting) if !waiting.placed => {
+                Reveal { region, to_left_edge: waiting.to_left_edge || to_left_edge, ..waiting }
+            }
+            _ => {
+                let top = f32::from(self.shared_top(cx));
+                Reveal { region, top, to_left_edge, placed: false }
+            }
         };
         self.reveal = Some(reveal);
     }
@@ -2592,7 +2596,8 @@ impl DiffWindow {
 
     /// Scroll both panes to the region `go_to` set aside, as
     /// [`merge_view::scroll::reveal_top`] places it. Runs before the left pane lays out, with the height of its last
-    /// layout; before the first layout it waits a frame.
+    /// layout; before the first layout it waits a frame. The lines of a long text wrap over
+    /// more than one frame and move the region, so the panes follow it until all have their rows.
     fn apply_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A recompute since `go_to` may have dropped the region.
         let regions = self.session.document().regions().len();
@@ -2622,6 +2627,49 @@ impl DiffWindow {
         if reveal.to_left_edge {
             self.sideways_sync.place(0.0, 0.0);
         }
+        if self.is_wrapping(cx) {
+            self.reveal = Some(Reveal { placed: true, ..reveal });
+            window.refresh();
+        }
+    }
+
+    /// Whether some line still waits for its wrap, or the spacers for the rows of the lines.
+    fn is_wrapping(&self, cx: &App) -> bool {
+        self.wrap.wraps()
+            && (self.wrap_fit != Some(self.wrap_fit(cx))
+                || self
+                    .editors()
+                    .into_iter()
+                    .any(|editor| editor.read(cx).display_map().has_stale_lines()))
+    }
+
+    /// The user moves the panes, so they stop to follow a region that they show.
+    fn stop_reveal(&mut self) {
+        self.reveal = self.reveal.filter(|reveal| !reveal.placed);
+    }
+
+    /// Stop a reveal at a wheel or a press over the panes, before they get the event.
+    fn render_reveal_stop(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let stop = move |at: Point<Pixels>, phase: DispatchPhase, cx: &mut App| {
+                    if phase.capture() && bounds.contains(&at) {
+                        ignore_closed_view(this.update(cx, |this, _| this.stop_reveal()));
+                    }
+                };
+                window.on_mouse_event({
+                    let stop = stop.clone();
+                    move |event: &ScrollEvent, phase, _, cx| stop(event.position, phase, cx)
+                });
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    stop(event.position, phase, cx);
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// Where `side`'s view starts, by line; `None` before its first layout.
@@ -3251,6 +3299,8 @@ impl DiffWindow {
             .flex_1()
             .min_h_0()
             .w_full()
+            .capture_key_down(cx.listener(|this, _, _, _| this.stop_reveal()))
+            .child(Self::render_reveal_stop(cx))
             .child({
                 // Before the left pane lays out.
                 let this = cx.entity().downgrade();

@@ -122,6 +122,8 @@ pub use diagnostics::{
     DiagnosticSummary, DiagnosticTag, RelatedInformation,
 };
 pub use display_map::{BufferPoint, DisplayMap, DisplayPoint, FoldRange, WrappingIndent};
+#[cfg(feature = "test-support")]
+pub use element::set_test_wrap_budget;
 pub use editor::{Editor, EditorLineNumberRenderer, EditorState};
 pub use highlighting::{
     DiagnosticColors, EditObserver, FoldIconRenderer, FoldPlaceholderRenderer, HighlightStyleResolver,

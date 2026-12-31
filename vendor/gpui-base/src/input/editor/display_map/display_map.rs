@@ -614,7 +614,7 @@ impl DisplayMap {
     }
 
     /// Whether some buffer line still waits to be wrapped at the current width.
-    pub(crate) fn has_stale_lines(&self) -> bool {
+    pub fn has_stale_lines(&self) -> bool {
         self.wrap_map.wrapper().has_stale_rows()
     }
 

@@ -1,10 +1,13 @@
 //! The panes of a diff in a window of the host.
 
+use std::time::Duration;
+
+use gpui_kit::base::input::set_test_wrap_budget;
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, AppContext as _, Context, IntoElement, ParentElement as _, Render,
-    Styled as _, TestAppContext, Window, div,
+    AnyView, AnyWindowHandle, App, AppContext as _, Context, IntoElement, ParentElement as _,
+    Render, ScrollDelta, Styled as _, TestAppContext, Window, div, point, px,
 };
 use merge_app::diff_window::{DiffWindow, pane_id};
 use merge_core::diff2::Side;
@@ -236,6 +239,100 @@ fn the_host_starts_and_stops_the_wrap(cx: &mut TestAppContext) {
     // The same request again changes nothing.
     assert_eq!(rows(cx, Some(true)), (Some(true), true));
     assert_eq!(rows(cx, Some(false)), (Some(false), false));
+}
+
+/// Show `panes`, do `step` with the frame that shows the difference first, and draw frames until
+/// no line waits for its wrap and the last scroll landed.
+fn show_at_rest(
+    cx: &mut TestAppContext,
+    host: AnyWindowHandle,
+    panes: &DiffPanes,
+    step: impl Fn(&mut Window, &mut App),
+) {
+    /// The panes know the height of a row after the first frame, and scroll in the second one.
+    const FRAMES_TO_SHOW: usize = 3;
+    /// The frames that the spacers and the scroll take after the last line has its wrap.
+    const LAST_FRAMES: usize = 5;
+    let view = panes.view().downcast::<DiffWindow>().expect("the panes of a diff");
+    host.update(cx, |_, window, cx| {
+        let host = cx.new(|_| Panel(panes.view()));
+        window.replace_root(cx, |window, cx| Root::new(host, window, cx));
+        for _ in 0..FRAMES_TO_SHOW {
+            window.render_frame(cx);
+        }
+        step(window, cx);
+    })
+    .expect("a window");
+    let waits = |cx: &mut TestAppContext| {
+        cx.read(|cx| {
+            [Side::Left, Side::Right]
+                .iter()
+                .any(|side| view.read(cx).editor(*side).read(cx).display_map().has_stale_lines())
+        })
+    };
+    assert!(waits(cx), "the text is too short to wrap over more than one frame");
+    let mut left = LAST_FRAMES;
+    while left > 0 {
+        left = if waits(cx) { LAST_FRAMES } else { left - 1 };
+        host.update(cx, |_, window, cx| window.render_frame(cx)).expect("a window");
+        cx.run_until_parked();
+    }
+}
+
+/// Whether the start of `line`, from 0, is in view in each pane.
+fn shows_line(cx: &mut TestAppContext, panes: &DiffPanes, line: usize) -> [bool; 2] {
+    let view = panes.view().downcast::<DiffWindow>().expect("the panes of a diff");
+    cx.read(|cx| {
+        [Side::Left, Side::Right].map(|side| {
+            let editor = view.read(cx).editor(side).read(cx);
+            let row = editor.display_map().buffer_line_to_display_row(line);
+            let row_height = f32::from(editor.line_height().expect("the pane is laid out"));
+            #[expect(clippy::cast_precision_loss, reason = "a small number of rows")]
+            let top = row as f32 * row_height + f32::from(editor.scroll_offset().y);
+            top >= 0. && top + row_height <= f32::from(editor.input_bounds().size.height)
+        })
+    })
+}
+
+/// The lines above and below the only difference of [`wrapped`].
+const ABOVE: usize = 60;
+
+/// Panes that wrap over many frames, because each frame wraps one line out of view. Each line
+/// that takes more rows moves the difference down.
+fn wrapped(cx: &mut TestAppContext, host: AnyWindowHandle) -> DiffPanes {
+    /// The words of the lines, in turn.
+    const WORDS: [usize; 4] = [0, 150, 3, 60];
+    init(cx);
+    let lines = |count: usize| -> String {
+        WORDS.iter().cycle().take(count).map(|&words| "word ".repeat(words) + "\n").collect()
+    };
+    let text = |changed: &str| lines(ABOVE) + changed + "\n" + &lines(ABOVE);
+    let (left, right) = (text("a"), text(&"b ".repeat(400)));
+    set_test_wrap_budget(Duration::ZERO);
+    let panes = load(cx, host, [Some(left.as_bytes()), Some(right.as_bytes())]);
+    let panes = panes.expect("the panes");
+    host.update(cx, |_, window, cx| panes.set_wrap(true, window, cx)).expect("a window");
+    panes
+}
+
+#[gpui_kit::test]
+fn wrapped_panes_open_on_the_first_difference(cx: &mut TestAppContext) {
+    let host = window(cx);
+    let panes = wrapped(cx, host);
+    show_at_rest(cx, host, &panes, |_, _| {});
+    assert_eq!(shows_line(cx, &panes, ABOVE), [true, true]);
+}
+
+/// The user scrolls while the lines still wrap.
+#[gpui_kit::test]
+fn a_scroll_during_the_wrap_leaves_the_difference(cx: &mut TestAppContext) {
+    let host = window(cx);
+    let panes = wrapped(cx, host);
+    show_at_rest(cx, host, &panes, |window, cx| {
+        let up = ScrollDelta::Pixels(point(px(0.), px(5_000.)));
+        window.scroll(pane_id(Side::Right), up, cx);
+    });
+    assert_eq!(shows_line(cx, &panes, ABOVE), [false, false]);
 }
 
 /// The limit is 10,000 lines (`docs/SETTINGS.md`).

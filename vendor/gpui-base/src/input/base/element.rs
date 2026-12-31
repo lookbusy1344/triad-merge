@@ -259,14 +259,21 @@ fn compose_decoration_collections<'a>(
 /// wrapped even past it, and the lines off screen one at least.
 const WRAP_BUDGET: Duration = Duration::from_millis(4);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Replaces [`WRAP_BUDGET`] in tests; zero wraps one line off screen per frame.
     static TEST_WRAP_BUDGET: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
+/// Triad: replace [`WRAP_BUDGET`] on this thread, so that a test does not depend on the speed of
+/// the machine. Zero wraps one line off screen per frame.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_test_wrap_budget(budget: Duration) {
+    TEST_WRAP_BUDGET.with(|current| current.set(Some(budget)));
+}
+
 fn wrap_budget() -> Duration {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(budget) = TEST_WRAP_BUDGET.with(|budget| budget.get()) {
         return budget;
     }
@@ -9579,7 +9586,7 @@ mod tests {
 
     /// Prose long enough that a frame with no wrap budget leaves lines to wrap.
     fn long_wrapped_editor(cx: &mut TestAppContext) -> (Entity<EditorState>, VisualTestContext) {
-        TEST_WRAP_BUDGET.with(|budget| budget.set(Some(Duration::ZERO)));
+        set_test_wrap_budget(Duration::ZERO);
         let text = (0..300)
             .map(|line| format!("{line} {}", "some words to wrap ".repeat(1 + line % 5)))
             .collect::<Vec<_>>()
