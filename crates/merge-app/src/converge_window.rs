@@ -1655,7 +1655,7 @@ impl ConvergeWindow {
                     .min_h(button::HEIGHT)
                     .gap_x_2()
                     .children(control)
-                    .children(parts.iter().enumerate().map(|(n, part)| part.element(n, cx))),
+                    .children(parts.iter().enumerate().map(|(n, part)| part.element(n, muted, cx))),
             )
             .into_any_element()
     }

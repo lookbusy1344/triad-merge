@@ -39,9 +39,10 @@ const MARK_PADDING: Pixels = px(4.);
 /// (`#a3e635`) at a strength that keeps the text readable in both themes. The theme has no
 /// lime.
 pub(crate) const MARKED_BAND: Hsla = Hsla { h: 83. / 360., s: 0.78, l: 0.55, a: 0.35 };
-/// The strength of a selected row's fill in a dark theme, over the list's background
-/// (`docs/STYLE.md`).
-const DARK_SELECTED_STRENGTH: f32 = 0.5;
+/// The strength of a selected row's fill, over the list's background (`docs/STYLE.md`).
+const SELECTED_STRENGTH: f32 = 0.5;
+/// The share of `muted_foreground` in muted text on that fill, over `foreground`.
+const SELECTED_MUTED: f32 = 0.6;
 /// The stripe at the left of a commit's card, in the colour of the commit.
 const CARD_STRIPE: Pixels = px(3.);
 /// The outline of the chosen row.
@@ -258,8 +259,9 @@ impl Part {
         }
     }
 
-    /// The part at place `n` of its row: an ID on its chip, which takes `chip_id(n)`.
-    pub(crate) fn element(&self, n: usize, cx: &App) -> AnyElement {
+    /// The part at place `n` of its row, with plain text in `muted`: an ID on its chip, which
+    /// takes `chip_id(n)`.
+    pub(crate) fn element(&self, n: usize, muted: Hsla, cx: &App) -> AnyElement {
         let text = strings::visible(self.text());
         let chip = |id: &ShortId, named| {
             let shown = ShortId { text: text.clone(), unique: id.unique, full: None };
@@ -270,26 +272,25 @@ impl Part {
             Self::Id(kind, id) => chip(id, Named::Revision(*kind)),
             Self::Operation(id) => chip(id, Named::Operation),
             Self::Text(_) => div().min_w_0().truncate().child(text).into_any_element(),
-            Self::Plain(_) => {
-                let colour = cx.theme().muted_foreground;
-                div()
-                    .flex_none()
-                    .font_features(TABULAR_FIGURES.clone())
-                    .text_color(colour)
-                    .child(text)
-                    .into_any_element()
-            }
+            Self::Plain(_) => div()
+                .flex_none()
+                .font_features(TABULAR_FIGURES.clone())
+                .text_color(muted)
+                .child(text)
+                .into_any_element(),
         }
     }
 }
 
-/// `parts` as elements, numbered from `first` among the parts of their row.
+/// `parts` as elements, numbered from `first` among the parts of their row, with plain text in
+/// `muted`.
 fn elements<'a>(
     parts: &'a [Part],
     first: usize,
+    muted: Hsla,
     cx: &'a App,
 ) -> impl Iterator<Item = AnyElement> + 'a {
-    parts.iter().enumerate().map(move |(ix, part)| part.element(first + ix, cx))
+    parts.iter().enumerate().map(move |(ix, part)| part.element(first + ix, muted, cx))
 }
 
 /// A row's text: a status icon, a lead such as IDs and a time, the main text, which takes the
@@ -370,13 +371,25 @@ pub(crate) struct State {
     pub indented: bool,
 }
 
-/// The fill of a list's selected row. The dark theme's `list_active` hardly differs from the
-/// background, and gpui-component caps its strength, so a dark row takes its border's blue.
+impl State {
+    /// Whether the row has the fill of a selected row.
+    const fn is_filled(self) -> bool {
+        self.selected && !self.disabled
+    }
+}
+
+/// The fill of a list's selected row. The `list_active` of the themes hardly differs from the
+/// background, and gpui-component caps its strength, so the row takes the blue of its border.
 fn selected_fill(theme: &Theme) -> Hsla {
-    if theme.is_dark() {
-        theme.list_active_border.opacity(DARK_SELECTED_STRENGTH)
+    theme.list_active_border.opacity(SELECTED_STRENGTH)
+}
+
+/// The colour of muted text in a row in `state`.
+fn row_muted(state: State, theme: &Theme) -> Hsla {
+    if state.is_filled() {
+        theme.muted_foreground.mix_oklab(theme.foreground, SELECTED_MUTED)
     } else {
-        theme.list_active
+        theme.muted_foreground
     }
 }
 
@@ -562,7 +575,7 @@ pub(crate) fn row_with(
     cx: &App,
 ) -> ListItem {
     let theme = cx.theme();
-    let muted = theme.muted_foreground;
+    let muted = row_muted(state, theme);
     let left = if state.indented { ROW_PADDING + INDENT } else { ROW_PADDING };
     let icon = content.status.map(|status| {
         let colour = if content.quiet { muted } else { status.colour(theme) };
@@ -574,7 +587,7 @@ pub(crate) fn row_with(
         }
         _ => (None, content.lead.as_slice(), 0),
     };
-    let end = trail(content, muted, theme);
+    let end = trail(content, state, theme);
     let (height, before, after) =
         if field.is_some() { (FIELD_ROW_HEIGHT, button, end) } else { (ROW_HEIGHT, end, button) };
     let main = field.map_or_else(
@@ -596,7 +609,7 @@ pub(crate) fn row_with(
         // `selected` would paint the theme's fill over this one. `confirmed` paints none and,
         // as `selected` does, keeps the hover fill off the row.
         .confirmed(state.selected)
-        .when(state.selected && !state.disabled, |row| row.bg(selected_fill(theme)))
+        .when(state.is_filled(), |row| row.bg(selected_fill(theme)))
         .disabled(state.disabled)
         .flex_none()
         .h(height)
@@ -616,10 +629,10 @@ pub(crate) fn row_with(
                 .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
                 .children(content.mark_room.as_ref().map(|mark| marked(mark, theme).invisible()))
                 .children(chip)
-                .children(elements(lead, first, cx))
+                .children(elements(lead, first, muted, cx))
                 .child(main)
                 .children(before)
-                .children(elements(&content.goes, content.lead.len(), cx))
+                .children(elements(&content.goes, content.lead.len(), muted, cx))
                 .children(after),
         )
 }
@@ -634,14 +647,17 @@ fn status_icon(id: &'static str, status: Status, colour: Hsla) -> ObservedElemen
         .test_support()
 }
 
-/// The trail of a row or a heading in `muted`, with its icon before it.
-fn trail(content: &Row, muted: Hsla, theme: &Theme) -> Option<AnyElement> {
+/// The muted trail of a row in `state`, or of a heading, with its icon before it.
+fn trail(content: &Row, state: State, theme: &Theme) -> Option<AnyElement> {
+    let muted = row_muted(state, theme);
     let text = content.trail.as_ref()?;
     let shown = text
         .strip_prefix(strings::TRAIL_SEPARATOR)
         .map_or_else(|| text.clone(), |count| count.to_owned().into());
     if let Some(count) = content.count {
-        return Some(count_chip(count, shown, theme).test_support().into_any_element());
+        let chip = count_chip(count, shown, theme);
+        let chip = chip.when(state.is_filled(), |chip| chip.text_color(muted));
+        return Some(chip.test_support().into_any_element());
     }
     let icon = content
         .trail_status
@@ -715,7 +731,7 @@ pub(crate) fn heading(
         .gap_2()
         .text_xs()
         .children(content.mark.as_ref().map(|mark| marked(mark, theme)))
-        .children(elements(&content.lead, 0, cx))
+        .children(elements(&content.lead, 0, muted, cx))
         .child(
             div()
                 .flex_1()
@@ -730,7 +746,7 @@ pub(crate) fn heading(
                 })
                 .child(strings::visible(&content.text)),
         )
-        .children(trail(content, muted, theme))
+        .children(trail(content, State::default(), theme))
 }
 
 /// The list: it scrolls, takes the list keys while `focus` holds the focus, and scrolls
@@ -876,24 +892,33 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_selected_row_stands_out_in_a_dark_theme_and_its_text_reads(cx: &mut TestAppContext) {
+    fn a_selected_row_stands_out_and_its_text_reads_in_both_themes(cx: &mut TestAppContext) {
         /// WCAG's least contrast for text.
         const READABLE: f32 = 4.5;
         /// The least contrast of the fill with the list behind it (`docs/STYLE.md`).
         const DISTINCT: f32 = 1.5;
         cx.update(gpui_kit::init);
-        cx.update(|cx| {
-            Theme::change(ThemeMode::Dark, None, cx);
-            let theme = cx.theme();
-            let background = theme.background.into();
-            let fill = over(selected_fill(theme), background);
-            let ratio = contrast(fill, background);
-            assert!(ratio >= DISTINCT, "the fill: {ratio:.2}");
-            for (name, text) in [("text", theme.foreground), ("muted", theme.muted_foreground)] {
-                let ratio = contrast(text.into(), fill);
-                assert!(ratio >= READABLE, "{name}: {ratio:.2}");
-            }
-        });
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let background = theme.background.into();
+                let selected = State { selected: true, ..State::default() };
+                let fill = over(selected_fill(theme), background);
+                let ratio = contrast(fill, background);
+                assert!(ratio >= DISTINCT, "{mode:?}, the fill: {ratio:.2}");
+                let muted = row_muted(selected, theme);
+                let chip = over(theme.foreground.opacity(COUNT_FILL), fill);
+                for (name, text, under) in [
+                    ("text", theme.foreground, fill),
+                    ("muted", muted, fill),
+                    ("count", muted, chip),
+                ] {
+                    let ratio = contrast(text.into(), under);
+                    assert!(ratio >= READABLE, "{mode:?}, {name}: {ratio:.2}");
+                }
+            });
+        }
     }
 
     #[gpui_kit::test]
