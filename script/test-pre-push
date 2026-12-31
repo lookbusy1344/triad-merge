@@ -6,6 +6,8 @@
 # copied from this checkout and a stub script/checks. An untracked file makes the tree
 # dirty, so pre-push checks HEAD in a clone under its own TMPDIR, which must be empty after.
 #
+# As the hook of a push, pre-push must skip the checks only if each name is a deletion.
+#
 # Usage: script/test-pre-push
 set -euo pipefail
 # Job control gives each background pre-push its own process group, as a terminal does.
@@ -89,11 +91,39 @@ run_case() {
   fi
 }
 
+# Run case $1 as the hook of a push with the lines $2 on stdin, with checks that fail. Expect
+# exit status $3.
+run_push_case() {
+  local name=$1 lines=$2 expected=$3
+  local dir="$work/$name"
+  mkdir -p "$dir/tmp"
+  make_repo "$dir/repo"
+  local status=0
+  (cd "$dir/repo" && printf '%s' "$lines" | TMPDIR="$dir/tmp" STUB_MODE=fail \
+    script/pre-push origin https://example.invalid/repo >"$dir/log" 2>&1) || status=$?
+  if [[ $status -ne $expected ]]; then
+    echo "FAIL $name: exit status $status, expected $expected" >&2
+    sed 's/^/    /' "$dir/log" >&2
+    failures=$((failures + 1))
+  else
+    echo "ok   $name"
+  fi
+}
+
 run_case passing pass none 0
 run_case failing fail none "$FAILED_CHECK"
 run_case interrupted block INT $((SIGNAL_EXIT_BASE + SIGINT_NUMBER))
 run_case hung_up block HUP $((SIGNAL_EXIT_BASE + SIGHUP_NUMBER))
 run_case terminated block TERM $((SIGNAL_EXIT_BASE + SIGTERM_NUMBER))
+
+readonly NO_ID=0000000000000000000000000000000000000000
+readonly SOME_ID=1111111111111111111111111111111111111111
+readonly DELETION="(delete) $NO_ID refs/heads/old $SOME_ID"$'\n'
+readonly NEW_BRANCH="refs/heads/new $SOME_ID refs/heads/new $NO_ID"$'\n'
+run_push_case deletions "$DELETION$DELETION" 0
+run_push_case new_branch "$NEW_BRANCH" "$FAILED_CHECK"
+run_push_case deletion_and_new_branch "$DELETION$NEW_BRANCH" "$FAILED_CHECK"
+run_push_case no_names "" "$FAILED_CHECK"
 
 if [[ $failures -gt 0 ]]; then
   echo "$failures case(s) failed" >&2

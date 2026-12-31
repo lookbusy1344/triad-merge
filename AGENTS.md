@@ -108,7 +108,7 @@ Rules for the gate:
 
 Push only on explicit request. To push `main`, run `jj bookmark set main -r @-`, then `jj git push --bookmark main`. `script/agent-pre-push-hook` is a `PreToolUse` hook in `.claude/settings.json`. It runs `script/pre-push` one time before `jj git push` or `git push`. If the script fails, the hook stops the push. Never run the script by hand first. It checks the tip of `@`, so push only the bookmark on `@-`, with an empty `@` above it.
 
-`script/pre-push` formats `**/*.rs` outside `vendor/` in the tip with `jj fix`. Then it runs `script/checks` with the full suite. `--full` formats and checks each mutable revision in `::@`, each through `jj run`. In plain git, it checks `HEAD` without a format step (`--full`: each commit in `@{upstream}..HEAD`). Install it with `ln -sf ../../script/pre-push .git/hooks/pre-push`.
+`script/pre-push` formats `**/*.rs` outside `vendor/` in the tip with `jj fix`. Then it runs `script/checks` with the full suite. As the hook of a push that only deletes bookmarks or tags, it does nothing. `--full` formats and checks each mutable revision in `::@`, each through `jj run`. In plain git, it checks `HEAD` without a format step (`--full`: each commit in `@{upstream}..HEAD`). Install it with `ln -sf ../../script/pre-push .git/hooks/pre-push`.
 
 ## Rules
 

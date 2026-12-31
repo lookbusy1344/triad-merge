@@ -17,6 +17,7 @@
 #   Install as a hook: ln -sf ../../script/pre-push .git/hooks/pre-push
 #
 # Skips everything when the stack holds no unpushed revision.
+# As a hook, it also skips everything when the push only deletes bookmarks or tags.
 # Run before `jj git push`, `git push` or moving a shared bookmark.
 
 set -euo pipefail
@@ -43,15 +44,32 @@ usage() {
 }
 
 full=false
+is_hook=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --full | -f) full=true; shift ;;
         -h | --help) usage; exit 0 ;;
         -*) echo "Error: unknown argument '$1'" >&2; usage >&2; exit 1 ;;
-        # git passes <remote> <url> when run as a pre-push hook.
-        *) shift ;;
+        # git and quickjj pass <remote> <url> when they run this as a hook.
+        *) is_hook=true; shift ;;
     esac
 done
+
+# True when stdin names at least one ref, and the push deletes each of them. A line is
+# <local ref> <local ID> <remote ref> <remote ID>. A deletion has a local ID of zeros.
+only_deletes() {
+    local local_id has_names=false
+    while read -r _ local_id _; do
+        [[ "${local_id}" =~ ^0+$ ]] || return 1
+        has_names=true
+    done
+    [[ "${has_names}" == true ]]
+}
+
+if [[ "${is_hook}" == true && ! -t 0 ]] && only_deletes; then
+    echo "==> Nothing to check: the push only deletes."
+    exit 0
+fi
 
 describe_git() {
     git log -1 --format='%h %s' "$1"
