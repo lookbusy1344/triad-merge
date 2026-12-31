@@ -59,6 +59,7 @@ let opening = triad_embed::open(split, |end, cx| reload_graph(end, cx), cx);
 | `Request::stack` | The conflicted jj commits |
 | `Request::split` | The split of a commit |
 | `Request::absorb` | The move of changes into the ancestors of a jj commit |
+| `Request::converge` | The divergent jj changes, each with the one commit that replaces its copies |
 
 - `open` gives a task. Keep the task or detach it. If the host drops the task before it is done, the open stops, a window that is open already closes, and the callback does not run.
 - The task gives an `OpenError` if no window opens. The callback then does not run.

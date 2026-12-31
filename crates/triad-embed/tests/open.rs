@@ -833,6 +833,55 @@ mod jj_repo {
         assert_eq!(ends.outcomes(), [Outcome::Done]);
     }
 
+    /// Two changes are divergent, and the request names one.
+    #[gpui_kit::test]
+    fn a_converge_writes_the_change_of_the_request(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = Fixture::colocated();
+        let base = fixture.commit("base\n", &[("a.txt", b"a\nb\nc\nd\ne\n")]);
+        let [first, other] = ["first\n", "other\n"].map(|message| {
+            let one = fixture.commit_on(&[&base], message, &[("a.txt", b"a\nb\nc\nd\ne\n")]);
+            let top: &[(&str, &[u8])] = &[("a.txt", b"A\nb\nc\nd\ne\n")];
+            let low: &[(&str, &[u8])] = &[("a.txt", b"a\nb\nc\nd\nE\n")];
+            let parents = [&base];
+            let copies = [top, low].map(|files| (parents.as_slice(), message, files));
+            assert_eq!(fixture.diverge(&one, &copies).len(), 2);
+            one
+        });
+        fixture.check_out(&[&base]);
+        fixture.check_out_to_disk();
+        let revset = format!("change_id({})", first.change_id);
+        let (opened, ends) =
+            open(cx, Request::converge(fixture.root().as_std_path(), Some(revset)));
+        let converge = window(opened);
+        converge
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(merge_app::converge_window::WRITE_ID, cx);
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+        let copies = |change: &Committed| {
+            let commits = fixture.visible_commits();
+            commits.iter().filter(|commit| commit.commit.change_id == change.change_id).count()
+        };
+        assert_eq!([copies(&first), copies(&other)], [1, 2]);
+        assert_eq!(fixture.tree_text(&fixture.latest(&first))["a.txt"], "A\nb\nc\nd\nE\n");
+        if cx.windows().contains(&converge) {
+            assert!(close(cx, converge));
+        }
+        assert_eq!(ends.outcomes(), [Outcome::Done]);
+    }
+
+    #[gpui_kit::test]
+    fn a_converge_without_divergent_changes_ends_without_a_window(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = one_commit();
+        let (opened, ends) = open(cx, Request::converge(fixture.root().as_std_path(), None));
+        assert!(matches!(opened, Ok(None)), "{opened:?}");
+        assert_eq!(ends.outcomes(), [Outcome::Done]);
+    }
+
     /// [`one_commit`] with `a.txt` edited on disk.
     fn edited() -> Fixture {
         let fixture = one_commit();

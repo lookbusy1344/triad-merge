@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use merge_config::settings::Settings;
 use merge_core::document::{Labels, MergeOptions};
 use merge_session::invocation::{
-    Absorb, Diff, DiffFlags, Merge, MergeFiles, Resolve, SemanticsFlags, Split, Stack, Window,
+    Absorb, Converge, Diff, DiffFlags, Merge, MergeFiles, Resolve, SemanticsFlags, Split, Stack,
+    Window,
 };
 
 /// A window to open. Each path of a file is absolute. A path in a repository can also be
@@ -29,6 +30,7 @@ enum Form {
     Stack { revset: Option<String> },
     Split { rev: Option<String> },
     Absorb { from: Option<String> },
+    Converge { revset: Option<String> },
 }
 
 impl Request {
@@ -111,6 +113,13 @@ impl Request {
         Self::in_repository(dir, Form::Absorb { from })
     }
 
+    /// The divergent jj changes in `revset`, each with the one commit that replaces its copies.
+    /// Without it, those in `mutable()`.
+    #[must_use]
+    pub fn converge(dir: impl Into<PathBuf>, revset: Option<String>) -> Self {
+        Self::in_repository(dir, Form::Converge { revset })
+    }
+
     /// The title of a merge or diff window, in place of the names of its files.
     #[must_use]
     pub fn title(self, title: impl Into<String>) -> Self {
@@ -134,7 +143,8 @@ impl Request {
                 | Form::Resolve { .. }
                 | Form::Stack { .. }
                 | Form::Split { .. }
-                | Form::Absorb { .. } => true,
+                | Form::Absorb { .. }
+                | Form::Converge { .. } => true,
             }
     }
 
@@ -191,6 +201,11 @@ impl Request {
             Form::Absorb { from } => {
                 Window::Absorb(Absorb { paths: Vec::new(), into: None, from, review: None })
             }
+            Form::Converge { revset } => Window::Converge(Converge {
+                revsets: revset.into_iter().collect(),
+                options: options(),
+                review: None,
+            }),
         }
     }
 }
