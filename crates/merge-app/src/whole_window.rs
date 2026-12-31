@@ -115,7 +115,7 @@ impl WholeWindow {
         cx.notify();
     }
 
-    /// The save landed. A close that waited for a failed one leaves OUTPUT as it was.
+    /// The save landed. A failed one keeps the window open, also when a close waits for it.
     fn saved(&mut self, saved: Result<(), WriteError>, cx: &mut Context<Self>) {
         self.saving = false;
         match saved {
@@ -124,7 +124,7 @@ impl WholeWindow {
             }
             Err(error) => {
                 self.note = Some(Note::failed(&error));
-                self.close.finish_if_ready(self.saving, ExitCode::Cancelled, cx);
+                let _ = self.close.withdraw();
             }
         }
         cx.notify();

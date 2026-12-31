@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::TestAppContext;
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{TestAppContext, VisualTestContext};
 use merge_app::ExitCode;
 use merge_app::decorations::TITLE_BAR_ID;
 use merge_app::whole_window::{self, NOTE_ID, SAVE_ID, WholeStart, WholeWindow, version_id};
@@ -16,7 +17,7 @@ use merge_session::invocation::Edit;
 use tempfile::TempDir;
 
 use crate::common::tool_window::{Kind, assert_frame};
-use crate::common::{click_and_wait as click, is_selected, label, press_and_wait as press};
+use crate::common::{act, click_and_wait as click, is_selected, label, press_and_wait as press};
 
 const BEFORE: &[u8] = b"a\0b";
 const AFTER: &[u8] = b"a\0bcd";
@@ -133,4 +134,19 @@ fn a_failed_write_shows_why_and_stays_open(cx: &mut TestAppContext) {
     press(cx, window, "down");
     press(cx, window, "enter");
     assert_eq!(opened.started.finished.codes(), [ExitCode::Resolved]);
+}
+
+#[gpui_kit::test]
+fn a_write_that_fails_while_a_close_waits_keeps_the_window(cx: &mut TestAppContext) {
+    let opened = opened(cx, Some(BEFORE), AFTER);
+    let window = opened.started.window;
+    std::fs::remove_file(opened.dir.path().join("left")).expect("removed");
+    press(cx, window, "up");
+    act(cx, window, |window, cx| window.click(SAVE_ID, cx));
+    assert!(!VisualTestContext::from_window(window, cx).simulate_close());
+    cx.run_until_parked();
+    assert_eq!(opened.started.finished.codes(), []);
+    let shown = label(cx, window, NOTE_ID).to_lowercase();
+    let start = format!("Cannot write {}", opened.output().display()).to_lowercase();
+    assert!(shown.starts_with(&start), "{shown}");
 }

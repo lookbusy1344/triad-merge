@@ -404,6 +404,9 @@ impl SplitWindow {
 
     fn ran(&mut self, ran: Result<Split, ResolveError>, written: bool, cx: &mut Context<Self>) {
         self.host.busy = false;
+        if written && ran.is_err() {
+            self.host.stay_after_failure();
+        }
         let written = written.then(|| ran.as_ref().ok()).flatten().map(|split| {
             let moved = split
                 .changes
@@ -419,7 +422,7 @@ impl SplitWindow {
         }
         if self.host.end_if_closing(cx) {
             if let Err(error) = &ran {
-                tracing::warn!(%error, "split failed as the window closed; the run ends anyway");
+                tracing::warn!(%error, "the listing failed as the window closed");
             }
             return;
         }

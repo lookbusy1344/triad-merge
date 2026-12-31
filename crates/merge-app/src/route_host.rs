@@ -658,6 +658,12 @@ impl Host {
         self.close.request(None, self.busy, ExitCode::Resolved, cx)
     }
 
+    /// Take back a close that waits for a write that failed. The window then shows the reason
+    /// and keeps the choices.
+    pub(crate) fn stay_after_failure(&mut self) {
+        let _ = self.close.withdraw();
+    }
+
     /// End the run when a close waits and no job runs.
     pub(crate) fn end_if_closing(&self, cx: &mut App) -> bool {
         self.close.finish_if_ready(self.busy, ExitCode::Resolved, cx)
@@ -878,6 +884,9 @@ fn undone_in<T: RouteHost>(
 ) {
     let host = this.host_mut();
     host.busy = false;
+    if undone.is_err() {
+        host.stay_after_failure();
+    }
     if let Ok(Undone { stale }) = undone
         && let Some(Applied { write, operation }) = host.written.applied.take()
     {
@@ -888,9 +897,6 @@ fn undone_in<T: RouteHost>(
         host.set_note(if stale { Note::warning(note) } else { Note::Outcome(note.into()) });
     }
     if this.host().end_if_closing(cx) {
-        if let Err(error) = &undone {
-            tracing::warn!(%error, "the undo failed as the window closed; the write stays");
-        }
         return;
     }
     match undone {

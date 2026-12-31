@@ -477,6 +477,9 @@ impl AbsorbWindow {
 
     fn ran(&mut self, ran: Result<Absorbed, ResolveError>, applied: bool, cx: &mut Context<Self>) {
         self.host.busy = false;
+        if applied && ran.is_err() {
+            self.host.stay_after_failure();
+        }
         let applied = applied.then(|| ran.as_ref().ok().map(strings::absorb_note)).flatten();
         if let (Some(note), Ok(absorbed)) = (&applied, &ran) {
             self.host
@@ -485,7 +488,7 @@ impl AbsorbWindow {
         }
         if self.host.end_if_closing(cx) {
             if let Err(error) = &ran {
-                tracing::warn!(%error, "absorb failed as the window closed; the run ends anyway");
+                tracing::warn!(%error, "the listing failed as the window closed");
             }
             return;
         }

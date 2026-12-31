@@ -754,6 +754,40 @@ mod jj_repo {
         assert_eq!(fixture.held_in(&fixture.latest(&one), "a.txt"), Held::File(A_AFTER.to_vec()));
     }
 
+    /// A close waits for a write. If the write fails, the window stays with the reason and the
+    /// choices.
+    #[gpui_kit::test]
+    fn a_write_that_fails_while_a_close_waits_keeps_the_window(cx: &mut TestAppContext) {
+        let (fixture, ..) = stack();
+        let started = start(cx, &fixture);
+        act(cx, started.window, TestWindowExt::render_frame);
+        fixture.commit_on(&[], "elsewhere", &[("z.txt", b"z\n")]);
+        act(cx, started.window, |window, cx| window.click(DONE_ID, cx));
+        assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), []);
+        let reason = note(cx, &started.view).expect("the window shows the reason");
+        assert!(reason.contains("the repository changed since operation"), "{reason}");
+        assert_eq!(targets(cx, &started.view).len(), 2, "the choices stay");
+        // The next close ends the run.
+        assert!(VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), [ExitCode::Resolved]);
+    }
+
+    #[gpui_kit::test]
+    fn an_undo_that_fails_while_a_close_waits_keeps_the_window(cx: &mut TestAppContext) {
+        let (fixture, _, started, _) = conflicted(cx);
+        act(cx, started.window, TestWindowExt::render_frame);
+        fixture.commit_on(&[], "elsewhere", &[("z.txt", b"z\n")]);
+        act(cx, started.window, |window, cx| window.click(UNDO_ID, cx));
+        assert!(!VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), []);
+        let reason = note(cx, &started.view).expect("the window shows the reason");
+        assert!(reason.contains("the repository changed since the absorb"), "{reason}");
+    }
+
     #[gpui_kit::test]
     fn the_window_has_the_tool_window_frame(cx: &mut TestAppContext) {
         let (fixture, ..) = stack();

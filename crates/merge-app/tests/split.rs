@@ -184,6 +184,26 @@ mod jj_repo {
             .expect("a commit with the description")
     }
 
+    /// A close waits for a write. If the write fails, the window stays with the reason and the
+    /// choices.
+    #[gpui_kit::test]
+    fn a_write_that_fails_while_a_close_waits_keeps_the_window(cx: &mut TestAppContext) {
+        let (fixture, _) = working_copy();
+        let (started, _) = start(cx, &fixture);
+        send(cx, &started, "1");
+        describe(cx, &started, 1, "Spell out two");
+        let routed = targets(cx, &started.view);
+        act(cx, started.window, gpui_kit::test::TestWindowExt::render_frame);
+        fixture.commit_on(&[], "elsewhere", &[("z.txt", b"z\n")]);
+        act(cx, started.window, |window, cx| window.click(SPLIT_ID, cx));
+        assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
+        cx.run_until_parked();
+        assert_eq!(started.finished.codes(), []);
+        let reason = label(cx, started.window, split_window::NOTE_ID);
+        assert!(reason.contains("the repository changed since operation"), "{reason}");
+        assert_eq!(targets(cx, &started.view), routed, "the choices stay");
+    }
+
     #[gpui_kit::test]
     fn the_window_has_the_tool_window_frame(cx: &mut TestAppContext) {
         let (fixture, _) = working_copy();
