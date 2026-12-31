@@ -15,6 +15,7 @@ mod jj_repo {
         outside_id, reason_id, take_id, value_id,
     };
     use merge_app::diff_window::DiffWindow;
+    use merge_app::notice::FAILURE_ID;
     use merge_app::stack_window::StackWindow;
     use merge_app::window::{cell_id, collapse_id, copy_chip_ids, title_box_id};
     use merge_app::{ExitCode, WindowSettings};
@@ -1253,7 +1254,7 @@ mod jj_repo {
         click(cx, window, WRITE_ID);
         assert_eq!(visible(&fixture, &top).len(), 2);
         assert_eq!(started.reports(), [""; 0]);
-        let note = label(cx, window, NOTE_ID);
+        let note = label(cx, window, FAILURE_ID);
         assert!(note.contains("nothing is written"), "{note}");
         assert!(!is_enabled(cx, window, WRITE_ID));
         // Refresh keeps the choice.
@@ -1365,7 +1366,7 @@ mod jj_repo {
         assert!(!is_enabled(cx, window, WRITE_ID));
         click(cx, window, file_id(0));
         assert_eq!(windows::<MergeWindow>(cx).len(), 0);
-        assert_eq!(crate::common::role(cx, window, NOTE_ID), Some(Role::Alert));
+        assert_eq!(crate::common::role(cx, window, FAILURE_ID), Some(Role::Alert));
         assert!(is_enabled(cx, window, WRITE_ID));
         click(cx, window, WRITE_ID);
         let (question, detail) = cx.pending_prompt().expect("a question");
@@ -1771,7 +1772,7 @@ mod jj_repo {
         converge_and_close(cx, window);
         assert_eq!(visible(&fixture, &top).len(), 2);
         assert_eq!(started.finished.codes(), []);
-        let note = label(cx, window, NOTE_ID);
+        let note = label(cx, window, FAILURE_ID);
         assert!(note.contains("nothing is written"), "{note}");
         // The choice stays, so the next close asks.
         press(cx, window, "escape");

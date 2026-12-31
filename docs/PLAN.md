@@ -107,8 +107,6 @@ Performance work starts only after a measured failure. Error-type cleanup occurs
 
 | Window | Message | Now | Work |
 |---|---|---|---|
-| Split, absorb | A list, a write or an undo that fails | One cut line in the title bar | Card |
-| Directory, stack, history, evolog, converge | An action that fails | Status line without a copy button | Card |
 | Diff | Resolve that fails | Banner without a close button | Card |
 | Diff | Two sides that cannot be saved | One prompt for each side | One prompt, with Try Again |
 | Merge | A save that the repository did not record | Muted text in the status bar | Card |

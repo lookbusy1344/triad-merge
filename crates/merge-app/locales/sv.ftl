@@ -18,6 +18,7 @@ input-lines = Indatarader
 go-to-line-field = Radnummer
 no-matches = Inga träffar
 close = Stäng
+copy-message = Kopiera meddelande
 settings-errors = Inställningsfilen har fel: { $errors }
 
 ## Save, cancel and restore questions

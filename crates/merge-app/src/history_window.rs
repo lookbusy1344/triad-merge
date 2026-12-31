@@ -26,6 +26,7 @@ use crate::conflict_view::{self, Opened};
 use crate::decorations::Fit;
 use crate::diff_window::{ConflictMerge, DiffFile, DiffLookup, DiffSettings, MergeSource};
 use crate::load_error::LoadError;
+use crate::notice::{self, Notice};
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{OpenError, Opening, WindowSettings};
@@ -189,7 +190,7 @@ pub struct HistoryWindow {
     /// A version is loading for its diff window.
     loading: bool,
     /// The last error.
-    note: Option<Note>,
+    notice: Notice,
     selection: pick_list::Selection,
 }
 
@@ -208,8 +209,9 @@ pub fn start(start: HistoryStart, finish: Finish, cx: &mut App) -> Opening<Histo
         |this: &mut HistoryWindow, _, cx| this.close_requested(cx),
         &finish.clone(),
         cx,
-        move |focus, _| HistoryWindow {
+        move |focus, cx| HistoryWindow {
             start,
+            notice: Notice::new(finish.clone(), focus.clone(), cx),
             close: tool_window::Close::new(finish),
             fit: Fit::default(),
             title,
@@ -218,7 +220,6 @@ pub fn start(start: HistoryStart, finish: Finish, cx: &mut App) -> Opening<Histo
             listing: false,
             open: None,
             loading: false,
-            note: None,
             selection: pick_list::Selection::new(focus),
         },
     );
@@ -245,7 +246,7 @@ impl HistoryWindow {
 
     #[must_use]
     pub fn note(&self) -> Option<&str> {
-        self.note.as_ref().map(Note::text)
+        self.notice.text()
     }
 
     /// List the versions again, off the UI thread. The listing snapshots the working copy,
@@ -282,7 +283,7 @@ impl HistoryWindow {
                 let len = self.versions.len();
                 self.selection.keep_within(len);
             }
-            Err(error) => self.note = Some(Note::failed(&error)),
+            Err(error) => self.notice.set(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -319,7 +320,7 @@ impl HistoryWindow {
         let Loaded { left, right, title, origins, merge } = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.note = Some(Note::failed(&error));
+                self.notice.set(Note::failed(&error));
                 return cx.notify();
             }
         };
@@ -352,9 +353,9 @@ impl HistoryWindow {
         match opened {
             Ok((window, _)) => {
                 self.open = Some(window);
-                self.note = None;
+                self.notice.set(None);
             }
-            Err(error) => self.note = Some(Note::failed(&error)),
+            Err(error) => self.notice.set(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -462,10 +463,10 @@ impl Render for HistoryWindow {
             note: None,
             buttons: [refresh],
         };
-        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
+        let frame = tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, HistoryWindow::close_requested).unwrap_or(true)
         })
-        .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
+        .children(tool_window::status(NOTE_ID, self.notice.line(), cx))
         .child(
             tool_window::body().child(pick_list::with_scrollbar(
                 LIST_ID,
@@ -477,6 +478,7 @@ impl Render for HistoryWindow {
                     .children(empty),
                 self.selection.scroll(),
             )),
-        )
+        );
+        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
     }
 }

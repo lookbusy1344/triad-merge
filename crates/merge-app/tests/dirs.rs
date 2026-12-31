@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common::press_propagates;
-use crate::common::tool_window::{FIRST_ROW, Kind, UNDER_TITLE_BAR, assert_frame, assert_refresh};
+use crate::common::tool_window::{FIRST_ROW, Kind, assert_frame, assert_refresh};
 use crate::common::{
     act, bounds, click_and_wait as click, is_selected, label, only_window, press_and_wait as press,
     windows,
@@ -16,7 +16,7 @@ use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use merge_app::decorations::TITLE_BAR_ID;
 use merge_app::diff_window::{DiffWindow, copy_id};
 use merge_app::dir_window::{
-    self, DirStart, DirWindow, EMPTY_ID, NOTE_ID, REFRESH_ID, SUMMARY_ID, Source, file_id,
+    self, DirStart, DirWindow, EMPTY_ID, REFRESH_ID, SUMMARY_ID, Source, file_id,
 };
 use merge_app::image_window::ImageWindow;
 use merge_app::{ExitCode, WindowSettings};
@@ -391,8 +391,10 @@ fn a_directory_that_cannot_be_read_says_why(cx: &mut TestAppContext) {
     let started = open(cx, dirs.start_with(missing.clone(), [false; 2]));
     assert_eq!(listed(cx, &started.view), []);
     assert_eq!(note(cx, &started.view), Some(format!("cannot read {}", missing.display())));
-    assert_eq!(bounds(cx, started.window, NOTE_ID).top(), UNDER_TITLE_BAR);
-    assert_eq!(crate::common::role(cx, started.window, NOTE_ID), Some(gpui_kit::Role::Alert));
+    assert_eq!(
+        crate::common::role(cx, started.window, merge_app::notice::FAILURE_ID),
+        Some(gpui_kit::Role::Alert)
+    );
 }
 
 #[gpui_kit::test]

@@ -18,6 +18,7 @@ input-lines = Invoerregels
 go-to-line-field = Regelnummer
 no-matches = Geen overeenkomsten
 close = Sluiten
+copy-message = Melding kopiëren
 settings-errors = Het configuratiebestand bevat fouten: { $errors }
 
 ## Save, cancel and restore questions

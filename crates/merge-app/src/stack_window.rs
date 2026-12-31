@@ -21,6 +21,7 @@ use vcs::IdKind;
 
 use crate::decorations::Fit;
 use crate::load_error::LoadError;
+use crate::notice::{self, Notice};
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::{MergeWindow, OpenError, Opening, WindowSettings};
@@ -96,7 +97,7 @@ pub struct StackWindow {
     loading: bool,
     preview: Option<Preview>,
     /// What happened last: a save, or an error.
-    note: Option<Note>,
+    notice: Notice,
     /// The selected path, counted across commits.
     selection: pick_list::Selection,
 }
@@ -116,7 +117,7 @@ pub fn start(start: StackStart, finish: Finish, cx: &mut App) -> Opening<StackWi
         |this: &mut StackWindow, _, cx| this.close_requested(cx),
         &finish.clone(),
         cx,
-        move |focus, _| StackWindow::new(start, tool_window::Close::new(finish), focus),
+        move |focus, cx| StackWindow::new(start, tool_window::Close::new(finish), focus, cx),
     );
     crate::window::then_update(opening, cx, begin)
 }
@@ -142,9 +143,10 @@ fn inherited_notice(path: &StackPath, change: &str, commits: &[StackCommit]) -> 
 }
 
 impl StackWindow {
-    fn new(start: StackStart, close: tool_window::Close, focus: FocusHandle) -> Self {
+    fn new(start: StackStart, close: tool_window::Close, focus: FocusHandle, cx: &mut App) -> Self {
         Self {
             start,
+            notice: Notice::new(close.finish().clone(), focus.clone(), cx),
             close,
             fit: Fit::default(),
             root: None,
@@ -153,7 +155,6 @@ impl StackWindow {
             open: None,
             loading: false,
             preview: None,
-            note: None,
             selection: pick_list::Selection::new(focus),
         }
     }
@@ -177,7 +178,7 @@ impl StackWindow {
 
     #[must_use]
     pub fn note(&self) -> Option<&str> {
-        self.note.as_ref().map(Note::text)
+        self.notice.text()
     }
 
     /// The code the run ends with now: 0 when the list has no conflicted commit, else 1. A
@@ -216,12 +217,9 @@ impl StackWindow {
                 let len = self.path_count();
                 self.selection.keep_within(len);
             }
-            Err(error) => self.note = Some(Note::failed(&error)),
+            Err(error) => self.notice.set(Note::failed(&error)),
         }
         if self.end_if_closing(cx) {
-            if let Some(note) = self.note.as_ref().map(Note::text) {
-                tracing::warn!(note, "the window closed with this note unseen");
-            }
             return;
         }
         cx.notify();
@@ -285,7 +283,7 @@ impl StackWindow {
         let (opened, repo, root) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.note = Some(Note::failed(&error));
+                self.notice.set(Note::failed(&error));
                 return cx.notify();
             }
         };
@@ -320,9 +318,9 @@ impl StackWindow {
         match opened {
             Ok((window, view)) => {
                 self.open = Some(OpenMerge { window, view: view.downgrade(), change, path });
-                self.note = None;
+                self.notice.set(None);
             }
-            Err(error) => self.note = Some(Note::failed(&error)),
+            Err(error) => self.notice.set(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -338,8 +336,8 @@ impl StackWindow {
         self.preview = None;
         let note: fn(SharedString) -> Note =
             if code == ExitCode::Error { Note::Error } else { Note::Outcome };
-        self.note =
-            strings::stack_note(code, &open.path, &open.change).map(|text| note(text.into()));
+        let said = strings::stack_note(code, &open.path, &open.change);
+        self.notice.set(said.map(|text| note(text.into())));
         self.refresh(cx);
     }
 
@@ -481,10 +479,10 @@ impl Render for StackWindow {
             note: None,
             buttons: [refresh.into_any_element(), preview.into_any_element()],
         };
-        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
+        let frame = tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, StackWindow::close_requested).unwrap_or(true)
         })
-        .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
+        .children(tool_window::status(NOTE_ID, self.notice.line(), cx))
         .child(
             tool_window::body().child(pick_list::with_scrollbar(
                 LIST_ID,
@@ -495,6 +493,7 @@ impl Render for StackWindow {
                 self.selection.scroll(),
             )),
         )
-        .children(self.render_preview(cx))
+        .children(self.render_preview(cx));
+        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
     }
 }

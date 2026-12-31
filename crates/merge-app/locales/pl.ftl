@@ -20,6 +20,7 @@ input-lines = Wiersze wejściowe
 go-to-line-field = Numer wiersza
 no-matches = Brak dopasowań
 close = Zamknij
+copy-message = Kopiuj komunikat
 settings-errors = Plik ustawień zawiera błędy: { $errors }
 
 ## Save, cancel and restore questions

@@ -19,6 +19,7 @@ input-lines = 入力行
 go-to-line-field = 行番号
 no-matches = 一致なし
 close = 閉じる
+copy-message = メッセージをコピー
 settings-errors = 設定ファイルにエラーがあります: { $errors }
 
 ## Save, cancel and restore questions

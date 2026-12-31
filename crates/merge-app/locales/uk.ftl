@@ -20,6 +20,7 @@ input-lines = Вхідні рядки
 go-to-line-field = Номер рядка
 no-matches = Немає збігів
 close = Закрити
+copy-message = Копіювати повідомлення
 settings-errors = У файлі налаштувань є помилки: { $errors }
 
 ## Save, cancel and restore questions

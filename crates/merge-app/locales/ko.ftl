@@ -19,6 +19,7 @@ input-lines = 입력 줄
 go-to-line-field = 줄 번호
 no-matches = 일치 항목 없음
 close = 닫기
+copy-message = 메시지 복사
 settings-errors = 설정 파일에 오류가 있습니다: { $errors }
 
 ## Save, cancel and restore questions

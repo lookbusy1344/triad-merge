@@ -19,6 +19,7 @@ input-lines = 輸入行
 go-to-line-field = 行號
 no-matches = 無相符項目
 close = 關閉
+copy-message = 複製訊息
 settings-errors = 設定檔有錯誤：{ $errors }
 
 ## Save, cancel and restore questions

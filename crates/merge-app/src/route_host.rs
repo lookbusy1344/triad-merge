@@ -24,6 +24,7 @@ use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::diff_window::DiffWindow;
 use crate::new_commits::{self, Chosen, NewCommits, RowState};
+use crate::notice::{self, Notice};
 use crate::pick_list::{self, State};
 use crate::route_view::{
     self, ChangeChoice, Commits, RouteView, Routed, RoutedChange, Source, Targets, WholePathRefused,
@@ -343,7 +344,7 @@ pub(crate) struct Host {
     /// A listing or a write runs.
     pub busy: bool,
     /// What happened last, or an error.
-    note: Option<Note>,
+    notice: Notice,
     /// The focus of the files and the panes, where the keys route the current change.
     pub changes_focus: FocusHandle,
     commits_focus: FocusHandle,
@@ -512,6 +513,7 @@ impl Host {
         band_opacity: merge_config::settings::Themed<f32>,
         cx: &mut App,
     ) -> Self {
+        let finish = exit.finish().clone();
         Self {
             report,
             close: exit,
@@ -519,7 +521,7 @@ impl Host {
             routing: Routing::default(),
             commits,
             busy: false,
-            note: None,
+            notice: Notice::new(finish, changes_focus.clone(), cx),
             changes_focus,
             commits_focus: cx.focus_handle(),
             commits_scroll: ScrollHandle::new(),
@@ -560,6 +562,7 @@ impl Host {
     /// over. This host keeps a report that prints nothing, a close that ends nothing, and no
     /// write.
     pub(crate) fn hand_over(&mut self) -> Ending {
+        self.notice.set(None);
         let report = std::mem::replace(&mut self.report, Reporter::silent());
         let exit =
             std::mem::replace(&mut self.close, tool_window::Close::new(Finish::new(|_, _| {})));
@@ -607,17 +610,17 @@ impl Host {
     /// Show `note` in place of the last note and of a refusal of a whole path.
     pub(crate) fn set_note(&mut self, note: Note) {
         self.routing.refused = None;
-        self.note = Some(note);
+        self.notice.set(note);
     }
 
     /// The note the status line shows: a refusal of a whole path over the host's note.
     fn shown_note(&self) -> Option<&Note> {
-        self.routing.refused.as_ref().or(self.note.as_ref())
+        self.routing.refused.as_ref().or(self.notice.line())
     }
 
     #[must_use]
     pub(crate) fn note(&self) -> Option<&str> {
-        self.shown_note().map(Note::text)
+        self.routing.refused.as_ref().map(Note::text).or(self.notice.text())
     }
 
     /// The number of changes with a part that goes to `to`, or stays in the source for none.
@@ -817,7 +820,7 @@ impl Host {
 
     /// The frame of the window: the title bar, with the status line, and the changes. `close` decides
     /// whether a close goes ahead.
-    pub(crate) fn frame<T: 'static>(
+    pub(crate) fn frame<T: RouteHost>(
         &self,
         parts: Frame,
         close: fn(&mut T, &mut Window, &mut Context<T>) -> bool,
@@ -832,10 +835,11 @@ impl Host {
             note: tool_window::header_note(parts.note_id, note.as_ref(), cx),
             buttons: parts.buttons,
         };
-        tool_window::frame(&self.fit, bar, window, cx, move |window, cx| {
+        let frame = tool_window::frame(&self.fit, bar, window, cx, move |window, cx| {
             this.update(cx, |this, cx| close(this, window, cx)).unwrap_or(true)
         })
-        .child(tool_window::body().child(parts.changes))
+        .child(tool_window::body().child(parts.changes));
+        notice::over(frame, |this: &mut T| &mut this.host_mut().notice, &self.notice, window, cx)
     }
 }
 

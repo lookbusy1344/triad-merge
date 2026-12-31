@@ -40,6 +40,7 @@ mod menu_bar;
 mod menu_button;
 mod move_pill;
 mod new_commits;
+pub mod notice;
 pub mod open_dialog;
 pub mod origin_column;
 mod output_watch;
@@ -365,6 +366,7 @@ fn init_windows(bindings: &KeyBindings, cx: &mut App) {
     keys::bind(bindings, cx);
     menu_button::init(cx);
     pick_list::init(cx);
+    notice::init(cx);
     image_window::init(cx);
     file_list::init(cx);
     route_view::init(cx);

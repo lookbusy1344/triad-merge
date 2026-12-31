@@ -8,7 +8,8 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{TestAppContext, VisualTestContext};
 use merge_app::ExitCode;
 use merge_app::decorations::TITLE_BAR_ID;
-use merge_app::whole_window::{self, NOTE_ID, SAVE_ID, WholeStart, WholeWindow, version_id};
+use merge_app::notice::FAILURE_ID;
+use merge_app::whole_window::{self, SAVE_ID, WholeStart, WholeWindow, version_id};
 use merge_config::settings::{DEFAULT_COLOURS, Theme};
 use merge_content::ByteLimit;
 use merge_core::merge3::{LEFT, RIGHT};
@@ -126,7 +127,7 @@ fn a_failed_write_shows_why_and_stays_open(cx: &mut TestAppContext) {
     std::fs::remove_file(opened.dir.path().join("left")).expect("removed");
     press(cx, window, "up");
     press(cx, window, "enter");
-    let shown = label(cx, window, NOTE_ID);
+    let shown = label(cx, window, FAILURE_ID);
     let start = format!("Cannot write {}", opened.output().display());
     assert!(shown.to_lowercase().starts_with(&start.to_lowercase()), "{shown}");
     assert_eq!(opened.written(), AFTER);
@@ -146,7 +147,7 @@ fn a_write_that_fails_while_a_close_waits_keeps_the_window(cx: &mut TestAppConte
     assert!(!VisualTestContext::from_window(window, cx).simulate_close());
     cx.run_until_parked();
     assert_eq!(opened.started.finished.codes(), []);
-    let shown = label(cx, window, NOTE_ID).to_lowercase();
+    let shown = label(cx, window, FAILURE_ID).to_lowercase();
     let start = format!("Cannot write {}", opened.output().display()).to_lowercase();
     assert!(shown.starts_with(&start), "{shown}");
 }

@@ -22,6 +22,7 @@ use merge_session::resolve::ResolveError;
 use vcs::CommitId;
 
 use crate::decorations::Fit;
+use crate::notice::{self, Notice};
 use crate::pick_list::{self, Activate, Row, State};
 use crate::strings::Standing;
 use crate::tool_window::{self, Note};
@@ -91,7 +92,7 @@ pub struct EvologWindow {
     /// The versions listed; none before the first list lands.
     evolog: Option<Evolog>,
     listing: bool,
-    note: Option<Note>,
+    notice: Notice,
     selection: pick_list::Selection,
     /// Each version's files, against the version listed on top.
     files: VersionFiles,
@@ -123,11 +124,11 @@ pub fn start(start: EvologStart, finish: Finish, cx: &mut App) -> Opening<Evolog
             let files = VersionFiles::new(FILES, cx);
             EvologWindow {
                 start,
+                notice: Notice::new(finish.clone(), focus.clone(), cx),
                 close: tool_window::Close::new(finish),
                 fit: Fit::default(),
                 evolog: None,
                 listing: false,
-                note: None,
                 selection: pick_list::Selection::new(focus),
                 files,
                 unchanged: Unchanged::default(),
@@ -163,7 +164,7 @@ impl EvologWindow {
 
     #[must_use]
     pub fn note(&self) -> Option<&str> {
-        self.note.as_ref().map(Note::text)
+        self.notice.text()
     }
 
     /// Whether `version` differs from the current version in no file, as far as the check
@@ -213,7 +214,7 @@ impl EvologWindow {
                 self.check_unchanged(cx);
                 version_files::list(self, cx);
             }
-            Err(error) => self.note = Some(Note::failed(&error)),
+            Err(error) => self.notice.set(Note::failed(&error)),
         }
         cx.notify();
     }
@@ -330,7 +331,7 @@ impl FilesHost for EvologWindow {
     }
 
     fn set_note(&mut self, note: Option<Note>) {
-        self.note = note;
+        self.notice.set(note);
     }
 
     fn close(&self) -> &tool_window::Close {
@@ -393,15 +394,16 @@ impl Render for EvologWindow {
             note: None,
             buttons: [refresh],
         };
-        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
+        let frame = tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, EvologWindow::close_requested).unwrap_or(true)
         })
-        .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
+        .children(tool_window::status(NOTE_ID, self.notice.line(), cx))
         .child(
             tool_window::body()
                 .flex_col()
                 .child(div().flex().flex_1().min_h_0().child(versions))
                 .child(files),
-        )
+        );
+        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
     }
 }

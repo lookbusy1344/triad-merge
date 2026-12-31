@@ -16,6 +16,7 @@ use merge_view::status::Role;
 
 use crate::closing::problem_of;
 use crate::decorations::Fit;
+use crate::notice::{self, Notice};
 use crate::pick_list::{self, State};
 use crate::tool_window::{self, Note};
 use crate::window::Opening;
@@ -56,7 +57,7 @@ pub struct WholeWindow {
     /// OUTPUT is being written.
     saving: bool,
     /// Why the last save failed.
-    note: Option<Note>,
+    notice: Notice,
     selection: pick_list::Selection,
 }
 
@@ -76,16 +77,16 @@ pub fn start(start: WholeStart, finish: Finish, cx: &mut App) -> Opening<WholeWi
         |this: &mut WholeWindow, _, cx| this.close_requested(cx),
         &finish.clone(),
         cx,
-        move |focus, _| {
-            let mut selection = pick_list::Selection::new(focus);
+        move |focus, cx| {
+            let mut selection = pick_list::Selection::new(focus.clone());
             selection.select(RIGHT);
             WholeWindow {
                 target,
+                notice: Notice::new(finish.clone(), focus.clone(), cx),
                 close: tool_window::Close::new(finish),
                 fit: Fit::default(),
                 title,
                 saving: false,
-                note: None,
                 selection,
             }
         },
@@ -95,7 +96,7 @@ pub fn start(start: WholeStart, finish: Finish, cx: &mut App) -> Opening<WholeWi
 impl WholeWindow {
     #[must_use]
     pub fn note(&self) -> Option<&str> {
-        self.note.as_ref().map(Note::text)
+        self.notice.text()
     }
 
     /// Make OUTPUT the selected version, off the UI thread: a file of any size copies.
@@ -123,7 +124,7 @@ impl WholeWindow {
                 self.close.request(None, self.saving, ExitCode::Resolved, cx);
             }
             Err(error) => {
-                self.note = Some(Note::failed(&error));
+                self.notice.set(Note::failed(&error));
                 let _ = self.close.withdraw();
             }
         }
@@ -165,10 +166,10 @@ impl Render for WholeWindow {
             note: None,
             buttons: [save],
         };
-        tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
+        let frame = tool_window::frame(&self.fit, bar, window, cx, move |_, cx| {
             this.update(cx, WholeWindow::close_requested).unwrap_or(true)
         })
-        .children(tool_window::status(NOTE_ID, self.note.as_ref(), cx))
+        .children(tool_window::status(NOTE_ID, self.notice.line(), cx))
         .child(
             // Inside the frame, which closes on Save & Exit: this window has a choice to save.
             tool_window::body()
@@ -178,6 +179,7 @@ impl Render for WholeWindow {
                         .render(LIST_ID, Self::step, Self::save, cx)
                         .children(self.render_versions(cx)),
                 ),
-        )
+        );
+        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
     }
 }

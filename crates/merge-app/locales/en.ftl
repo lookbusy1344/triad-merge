@@ -23,6 +23,7 @@ input-lines = Input lines
 go-to-line-field = Line number
 no-matches = No matches
 close = Close
+copy-message = Copy Message
 settings-errors = The config file has errors: { $errors }
 
 ## Save, cancel and restore questions

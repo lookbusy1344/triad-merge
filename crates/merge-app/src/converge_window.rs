@@ -38,6 +38,7 @@ use vcs::{CommitId, IdKind, VcsError};
 use crate::closing::problem_of;
 use crate::decorations::Fit;
 use crate::menu_button::{Item as MenuItem, RightClickMenu, Run};
+use crate::notice::{self, Notice};
 use crate::pick_list::{self, Activate, Framed, Part, State};
 use crate::route_host::{Closing, ask_close, write_button};
 use crate::strings::Conflicts;
@@ -247,7 +248,7 @@ pub struct ConvergeWindow {
     moved: bool,
     /// The question before a close is open.
     asking: bool,
-    note: Option<Note>,
+    notice: Notice,
     /// The selected change, and the copy of it that the files compare.
     change: usize,
     copy: usize,
@@ -303,6 +304,7 @@ pub fn start(
         move |focus, cx| ConvergeWindow {
             start,
             report: Box::new(report),
+            notice: Notice::new(finish.clone(), focus.clone(), cx),
             close: tool_window::Close::new(finish),
             fit: Fit::default(),
             listed: None,
@@ -310,7 +312,6 @@ pub fn start(
             conflicted: false,
             moved: false,
             asking: false,
-            note: None,
             change: 0,
             copy: 0,
             selection: pick_list::Selection::new(focus.clone()),
@@ -739,14 +740,14 @@ impl ConvergeWindow {
                     listed.changes.retain(|change| change.change_id == *reviewed);
                 }
                 if self.moved {
-                    self.note = None;
+                    self.notice.set(None);
                 }
                 self.moved = false;
                 self.show(listed);
                 self.start_preview(cx);
             }
             Err(error) => {
-                self.note = Some(Note::failed(&error));
+                self.notice.set(Note::failed(&error));
             }
         }
         cx.notify();
@@ -799,7 +800,7 @@ impl ConvergeWindow {
             }
         }
         if chosen && reverted {
-            self.note = Some(Note::warning(strings::converge_choice_gone()));
+            self.notice.set(Note::warning(strings::converge_choice_gone()));
         }
         // A fix is of the merge of the copies it was made on, and of those below them.
         let same: HashSet<&str> = listed
@@ -820,7 +821,7 @@ impl ConvergeWindow {
         self.fixes.retain(|id, _| kept.contains(id.as_str()));
         self.refused.retain(|(id, _)| kept.contains(id.as_str()));
         if self.fixes.len() < fixed {
-            self.note = Some(Note::warning(strings::converge_fixes_gone()));
+            self.notice.set(Note::warning(strings::converge_fixes_gone()));
         }
         self.listed = Some(listed);
         let still_listed =
@@ -1079,7 +1080,7 @@ impl ConvergeWindow {
                 }
             }
         }
-        self.note = None;
+        self.notice.set(None);
         cx.notify();
     }
 
@@ -1355,7 +1356,7 @@ impl ConvergeWindow {
         let ConvergeStart { cwd, revsets, discovery, .. } = &self.start;
         let (cwd, revsets, discovery) = (cwd.clone(), revsets.clone(), discovery.clone());
         self.job = Some(Job::Write);
-        self.note = None;
+        self.notice.set(None);
         let write = move || {
             let mode = ConvergeMode::WriteAt(&operation);
             converge_plans(&cwd, &revsets, &plans, mode, &discovery)
@@ -1409,7 +1410,7 @@ impl ConvergeWindow {
             Err(error) => {
                 // The choices stay. Refresh gives a preview that a write can hold to.
                 self.moved = true;
-                self.note = Some(Note::failed(&error));
+                self.notice.set(Note::failed(&error));
                 return cx.notify();
             }
         };
@@ -1420,7 +1421,7 @@ impl ConvergeWindow {
         self.empty();
         if stale {
             // jj lists nothing until the user updates the working copy.
-            self.note = Some(Note::warning(strings::working_copy_stale()));
+            self.notice.set(Note::warning(strings::working_copy_stale()));
             self.moved = true;
             return cx.notify();
         }
@@ -1771,7 +1772,7 @@ impl ConvergeWindow {
     /// a preview that runs, so the lists stay in place.
     fn status(&self) -> Option<Note> {
         if !self.moved
-            && matches!(self.note, None | Some(Note::Outcome(_)))
+            && matches!(self.notice.line(), None | Some(Note::Outcome(_)))
             && let Some(ask) = self.ask_value()
         {
             return Some(Note::warning(ask));
@@ -1783,7 +1784,7 @@ impl ConvergeWindow {
         let shown_elsewhere =
             matches!(self.preview, Some(Preview::Running)) || self.ask_fix().is_some();
         let blocked = self.blocked().filter(|_| self.moved || !shown_elsewhere);
-        tool_window::note_or_blocked(self.note.as_ref().or(failed.as_ref()), blocked)
+        tool_window::note_or_blocked(self.notice.line().or(failed.as_ref()), blocked)
     }
 }
 
@@ -1835,7 +1836,7 @@ impl FilesHost for ConvergeWindow {
     }
 
     fn set_note(&mut self, note: Option<Note>) {
-        self.note = note;
+        self.notice.set(note);
     }
 
     fn close(&self) -> &tool_window::Close {
@@ -1871,9 +1872,9 @@ impl FilesHost for ConvergeWindow {
         // The user fixed the files of the changes over this one as they were before the save.
         let gone = self.forget_files(&self.over(&owner));
         Arc::make_mut(self.fixes.entry(owner).or_default()).push(fix);
-        self.note = None;
+        self.notice.set(None);
         if gone {
-            self.note = Some(Note::warning(strings::converge_fixes_gone()));
+            self.notice.set(Note::warning(strings::converge_fixes_gone()));
         }
         self.start_preview(cx);
     }
@@ -1895,7 +1896,7 @@ impl Render for ConvergeWindow {
             REFRESH_ID,
             self.busy(),
             cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.note = None;
+                this.notice.set(None);
                 this.refresh(cx);
             }),
         )
@@ -1936,7 +1937,7 @@ impl Render for ConvergeWindow {
             note: None,
             buttons: [refresh, write],
         };
-        tool_window::frame(&self.fit, bar, window, cx, move |window, cx| {
+        let frame = tool_window::frame(&self.fit, bar, window, cx, move |window, cx| {
             this.update(cx, |this, cx| this.close_requested(window, cx)).unwrap_or(true)
         })
         .children(tool_window::status(NOTE_ID, self.status().as_ref(), cx))
@@ -1953,6 +1954,7 @@ impl Render for ConvergeWindow {
                 .child(div().flex().min_h_0().max_h(relative(CHANGES_SHARE)).child(changes))
                 .child(files),
         )
-        .children(self.render_footer(cx))
+        .children(self.render_footer(cx));
+        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
     }
 }

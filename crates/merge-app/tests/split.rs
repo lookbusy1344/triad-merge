@@ -199,7 +199,7 @@ mod jj_repo {
         assert!(!gpui_kit::VisualTestContext::from_window(started.window, cx).simulate_close());
         cx.run_until_parked();
         assert_eq!(started.finished.codes(), []);
-        let reason = label(cx, started.window, split_window::NOTE_ID);
+        let reason = label(cx, started.window, merge_app::notice::FAILURE_ID);
         assert!(reason.contains("the repository changed since operation"), "{reason}");
         assert_eq!(targets(cx, &started.view), routed, "the choices stay");
     }

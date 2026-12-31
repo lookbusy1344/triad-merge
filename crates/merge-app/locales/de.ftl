@@ -18,6 +18,7 @@ input-lines = Eingabezeilen
 go-to-line-field = Zeilennummer
 no-matches = Keine Treffer
 close = Schließen
+copy-message = Meldung kopieren
 settings-errors = Die Konfigurationsdatei hat Fehler: { $errors }
 
 ## Save, cancel and restore questions

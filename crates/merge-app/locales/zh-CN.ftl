@@ -19,6 +19,7 @@ input-lines = 输入行
 go-to-line-field = 行号
 no-matches = 无匹配
 close = 关闭
+copy-message = 复制消息
 settings-errors = 配置文件有错误：{ $errors }
 
 ## Save, cancel and restore questions

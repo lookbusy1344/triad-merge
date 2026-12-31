@@ -99,7 +99,7 @@ pub(crate) struct Life {
     ended: Cell<bool>,
     /// The window is gone, so no window can open from it and no other end can follow.
     over: Cell<bool>,
-    /// The problems that an open alert shows to the user.
+    /// The problems that an open alert or card shows to the user.
     shown: RefCell<Vec<String>>,
     early: Cell<Early>,
 }
@@ -498,6 +498,7 @@ impl Finish {
     pub(crate) fn call(&self, code: ExitCode, cx: &mut App) {
         if !self.life.over.get() {
             self.life.ended.set(true);
+            self.life.tell_shown();
             self.deliver(code, cx);
         }
     }

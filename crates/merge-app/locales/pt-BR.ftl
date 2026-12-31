@@ -19,6 +19,7 @@ input-lines = Linhas de entrada
 go-to-line-field = Número da linha
 no-matches = Nenhuma ocorrência
 close = Fechar
+copy-message = Copiar mensagem
 settings-errors = O arquivo de configuração tem erros: { $errors }
 
 ## Save, cancel and restore questions

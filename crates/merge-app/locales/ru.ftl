@@ -20,6 +20,7 @@ input-lines = Входные строки
 go-to-line-field = Номер строки
 no-matches = Нет совпадений
 close = Закрыть
+copy-message = Копировать сообщение
 settings-errors = В файле настроек есть ошибки: { $errors }
 
 ## Save, cancel and restore questions

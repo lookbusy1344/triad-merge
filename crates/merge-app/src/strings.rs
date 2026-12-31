@@ -107,6 +107,7 @@ texts! {
     no_matches = "no-matches";
     /// The settings banner's close button.
     close = "close";
+    copy_message = "copy-message";
 }
 
 /// The About window's version line.
