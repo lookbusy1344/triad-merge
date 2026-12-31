@@ -11,6 +11,7 @@ mod history;
 mod interdiff;
 mod listing;
 mod native;
+mod parts;
 mod prefix;
 mod split;
 #[cfg(feature = "testing")]
@@ -35,6 +36,7 @@ pub use interdiff::{Interdiff, InterdiffSide, Markers, OldSide};
 pub use native::{
     CommitEffect, DEFAULT_ALIASES, Freshness, Origin, Rewrite, StackCommit, StackPath,
 };
+pub use parts::{PartSkipped, Parts, PartsError, PathVersion};
 pub use undo::{UndoError, Undoable, Undone};
 pub use vcs::split::{
     ChangeKind, LineSide, LineTo, Placement, Split, SplitChange, SplitError, SplitRequest,

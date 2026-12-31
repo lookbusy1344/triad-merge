@@ -1147,7 +1147,7 @@ impl JjRepository {
 /// Refuse a `tree` that lost one of the `values` written into it. A tree holds a file or a
 /// directory at one path, so a file that keeps lines and the directory that replaces it
 /// cannot both go into a commit. The refusal names the file.
-fn check_written(
+pub(crate) fn check_written(
     tree: &MergedTree,
     values: &BTreeMap<&RepoPathBuf, Option<TreeValue>>,
 ) -> Result<(), VcsError> {
