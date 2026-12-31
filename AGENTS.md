@@ -94,6 +94,11 @@ Rules for the gate:
 
 - Use `cargo nextest run`, never `cargo test`. The exception is doctests: `cargo test --doc --workspace`.
 - Build, then filter: `cargo nextest run --workspace --no-run`, then `cargo nextest run --workspace -E 'package(<crate>) & test(<filter>)'`. A filtered run takes seconds. nextest stops a test after 30 s.
+- Remove test residue regularly, at least before each release and after a session with many test runs. Look in the temporary directory (`getconf DARWIN_USER_TEMP_DIR` on macOS, `/tmp` on Linux) and in `/private/tmp`:
+  - `.tmp??????` directories with a test repository or only `triad.<date>.log` files. A test that nextest stops leaves its directory, and some tests of triad leave a directory of logs in each run.
+  - Demo repositories, copies of the app, logs and measurements that you made by hand. Remove these at the end of the task.
+  - The scratch directories of old agent sessions, such as `/private/tmp/claude-<uid>/s/<session>/scratchpad`. Keep the directory of each session that runs.
+  - Before you delete, make sure that no test runs, that the directory is more than one hour old, and that its content is from these projects. Other programs use the same names. Ask the owner about all other content.
 - Never use `-p` for a local build, run or test. It resolves different features and builds the grammars again. The Linux container keeps its own target directory.
 - macOS: if a first run stops before a test starts, the cause is Gatekeeper. See `docs/DEVELOPMENT.md` § Gatekeeper on macOS.
 - Put unit tests in `#[cfg(test)]` modules next to the code. Put integration tests in the `tests/` directory of each crate.
