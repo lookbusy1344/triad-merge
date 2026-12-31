@@ -216,10 +216,22 @@ pub enum OpenError {
     NotReadOnly,
     /// The repository, the revision or the target of the request has a problem.
     #[error(transparent)]
-    Request(#[from] CliError),
+    Request(Box<CliError>),
     /// An input did not load, or the platform refused the window.
     #[error(transparent)]
-    Window(#[from] FormError),
+    Window(Box<FormError>),
+}
+
+impl From<CliError> for OpenError {
+    fn from(error: CliError) -> Self {
+        Self::Request(Box::new(error))
+    }
+}
+
+impl From<FormError> for OpenError {
+    fn from(error: FormError) -> Self {
+        Self::Window(Box::new(error))
+    }
 }
 
 /// Open the window of `request`. Files and repositories load off the UI thread. The task

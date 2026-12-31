@@ -866,7 +866,8 @@ fn a_binary_version_opens_no_window(cx: &mut TestAppContext) {
         let (opened, ends) = open_versions(cx, bytes);
         let error = opened.expect_err("a binary file");
         assert!(
-            matches!(error, OpenError::Window(FormError::Decode(DecodeError::Binary))),
+            matches!(&error, OpenError::Window(source)
+                if matches!(**source, FormError::Decode(DecodeError::Binary))),
             "{error:?}"
         );
         assert_eq!(ends.outcomes(), []);
