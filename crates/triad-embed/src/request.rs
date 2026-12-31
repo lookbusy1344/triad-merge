@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use merge_config::settings::Settings;
 use merge_core::document::{Labels, MergeOptions};
 use merge_session::invocation::{
-    Absorb, Converge, Diff, DiffFlags, Merge, MergeFiles, Resolve, SemanticsFlags, Split, Stack,
-    Window,
+    Absorb, Converge, Diff, DiffFlags, Merge, MergeFiles, Resolve, SelectParts, SemanticsFlags,
+    Split, Stack, Window,
 };
 
 /// A window to open. Each path of a file is absolute. A path in a repository can also be
@@ -31,6 +31,7 @@ enum Form {
     Split { rev: Option<String> },
     Absorb { from: Option<String> },
     Converge { revset: Option<String> },
+    Select(SelectParts),
 }
 
 impl Request {
@@ -120,6 +121,33 @@ impl Request {
         Self::in_repository(dir, Form::Converge { revset })
     }
 
+    /// The changes of the jj commit `from` at or below `paths`, or all its changes without
+    /// paths. The user selects the lines that go to the commit `into`, as with
+    /// `jj squash --from --into -i`.
+    #[must_use]
+    pub fn move_changes(
+        dir: impl Into<PathBuf>,
+        from: impl Into<String>,
+        into: impl Into<String>,
+        paths: Vec<PathBuf>,
+    ) -> Self {
+        let select = SelectParts { from: from.into(), into: Some(into.into()), paths };
+        Self::in_repository(dir, Form::Select(select))
+    }
+
+    /// The changes of the jj commit `from` at or below `paths`, or all its changes without
+    /// paths. The lines that the user drops get the content of the parents again, as with
+    /// `jj restore -i`.
+    #[must_use]
+    pub fn restore_changes(
+        dir: impl Into<PathBuf>,
+        from: impl Into<String>,
+        paths: Vec<PathBuf>,
+    ) -> Self {
+        let select = SelectParts { from: from.into(), into: None, paths };
+        Self::in_repository(dir, Form::Select(select))
+    }
+
     /// The title of a merge or diff window, in place of the names of its files.
     #[must_use]
     pub fn title(self, title: impl Into<String>) -> Self {
@@ -144,7 +172,8 @@ impl Request {
                 | Form::Stack { .. }
                 | Form::Split { .. }
                 | Form::Absorb { .. }
-                | Form::Converge { .. } => true,
+                | Form::Converge { .. }
+                | Form::Select(_) => true,
             }
     }
 
@@ -201,6 +230,7 @@ impl Request {
             Form::Absorb { from } => {
                 Window::Absorb(Absorb { paths: Vec::new(), into: None, from, review: None })
             }
+            Form::Select(select) => Window::SelectParts(select),
             Form::Converge { revset } => Window::Converge(Converge {
                 revsets: revset.into_iter().collect(),
                 options: options(),

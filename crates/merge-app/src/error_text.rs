@@ -17,7 +17,7 @@ use merge_session::dir_diff::DirDiffError;
 use merge_session::edit_tree::{SparseIndex, TreeError};
 use merge_session::io::WriteError;
 use merge_session::jj_config::ConfigError;
-use merge_session::jj_native::{GitSplitError, JjError, Undoable};
+use merge_session::jj_native::{GitSplitError, JjError, PartsError, Undoable};
 use merge_session::native::NativeError;
 use merge_session::resolve::ResolveError;
 use merge_session::semantics::SemanticsError;
@@ -76,6 +76,9 @@ impl Namer {
         }
         if let Some(&error) = error.downcast_ref::<CannotSave>() {
             return self.cannot_save(error);
+        }
+        if let Some(&error) = error.downcast_ref::<PartsError>() {
+            return self.parts(error);
         }
         if error.is::<SparseIndex>() {
             return self.say("err-sparse-index", &[]);
@@ -273,6 +276,13 @@ impl Namer {
             SplitError::DraggedPath(path) => {
                 self.say("err-dragged-path", &[("path", path.as_str().into())])
             }
+        }
+    }
+
+    fn parts(&self, error: PartsError) -> String {
+        match error {
+            PartsError::ChangesMoved => self.say("err-commit-changes-moved", &[]),
+            PartsError::SameCommit => self.say("err-same-commit", &[]),
         }
     }
 
@@ -536,6 +546,7 @@ impl Namer {
             }
             // The command line refuses a listing before a window opens.
             TreeError::ListingChanged { .. } => error.to_string(),
+            TreeError::NeedsJj { command } => self.needs_jj(command),
             TreeError::NeedsGit { command, instead } => self.say(
                 "err-needs-git",
                 &[("command", (*command).into()), ("instead", (*instead).into())],

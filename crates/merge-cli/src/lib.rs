@@ -20,6 +20,7 @@ use std::sync::Arc;
 use merge_config::settings::{self, Settings};
 use merge_content::ByteLimit;
 use merge_core::document::{MergeDocument, OutputEnding};
+use merge_session::commit_select;
 use merge_session::dir_diff::{self, Pair};
 use merge_session::edit::Chosen;
 use merge_session::edit_tree::{self, Tree, TreeError};
@@ -27,7 +28,7 @@ use merge_session::env::Env;
 use merge_session::git_select::{self, Selection};
 use merge_session::invocation::{
     Absorb, Converge, ConvergeChoices, ConvergeReview, Diff, DiffSince, Edit, Evolog, Merge,
-    Resolve, Select, SelectProposal, SemanticsFlags, Split, Window,
+    Resolve, Select, SelectParts, SelectProposal, SemanticsFlags, Split, Window,
 };
 use merge_session::jj_native::{
     AbsorbRequest, Absorbed, ConvergeProposal, Divergences, Listing, Placement, ProposalRequest,
@@ -327,6 +328,29 @@ fn select_form(
     }))
 }
 
+/// The window on the changes of a jj commit; none when there is nothing to choose. `stdout` gets
+/// the reason for each path that is left out.
+///
+/// # Errors
+///
+/// As [`commit_select::open`].
+fn parts_form(
+    select: SelectParts,
+    cwd: &Path,
+    discovery: &Discovery,
+    stdout: &mut impl Write,
+) -> Result<Option<Prepared>, CliError> {
+    let listed = commit_select::open(cwd, &select, discovery)?;
+    for left in &listed.selection.left {
+        show(stdout, &format!("{left}\n"), ExitCode::Resolved)?;
+    }
+    Ok((!listed.selection.tree.entries().is_empty()).then(|| Prepared {
+        window: Window::SelectParts(select),
+        repo: discovery.of_resolve(cwd, None),
+        listing: Some(Listing::Parts(Box::new(listed))),
+    }))
+}
+
 /// The window of `diff --since`, its comparison read.
 ///
 /// # Errors
@@ -453,6 +477,9 @@ fn prepare_window(
         }
         Window::Select { select, proposal } => {
             return select_form(select, proposal, need_cwd()?, run.discovery, stdout);
+        }
+        Window::SelectParts(select) => {
+            return parts_form(select, need_cwd()?, run.discovery, stdout);
         }
         Window::OpenDialog => Prepared::new(Window::OpenDialog, run.discovery.find([])),
         Window::DiffSince(since) => diff_since_form(since, need_cwd()?, run.discovery)?,

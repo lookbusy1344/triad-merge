@@ -4,6 +4,7 @@
 //! The settings and key bindings it applies live in `merge-config`.
 
 pub mod backend;
+pub mod commit_select;
 pub mod converge_json;
 pub mod converge_report;
 pub mod diff_session;

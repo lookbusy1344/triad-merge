@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use camino::{Utf8Path, Utf8PathBuf};
 use merge_content::ByteLimit;
 use merge_content::digest::Digest;
+use tempfile::TempDir;
 use vcs::{RepoKind, VcsError};
 use vcs_git::GitRepository;
 pub use vcs_git::select::{Action, Skipped};
@@ -158,12 +159,7 @@ pub fn open(cwd: &Path, select: &Select, run: &mut RunRepository) -> Result<Sele
         .collect::<Result<Vec<_>, _>>()?;
     let changes = repo.selectable(*action, &within)?;
 
-    let fail = |source| WriteError { path: std::env::temp_dir(), source };
-    let copies = tempfile::Builder::new().prefix(TEMPORARY_PREFIX).tempdir().map_err(fail)?;
-    let sides = [LEFT_DIR, RIGHT_DIR].map(|side| copies.path().join(side));
-    for side in &sides {
-        std::fs::create_dir(side).map_err(fail)?;
-    }
+    let (copies, sides) = new_copies()?;
     let mut listed: Vec<(PathBuf, Bits)> = Vec::new();
     let mut left = Vec::new();
     let mut files = (*action == Action::Stage).then(BTreeMap::new);
@@ -258,9 +254,20 @@ fn without_dots(path: &Path) -> PathBuf {
     })
 }
 
+/// A temporary directory, with an empty tree for each version in it.
+pub(crate) fn new_copies() -> Result<(TempDir, [PathBuf; 2]), WriteError> {
+    let fail = |source| WriteError { path: std::env::temp_dir(), source };
+    let copies = tempfile::Builder::new().prefix(TEMPORARY_PREFIX).tempdir().map_err(fail)?;
+    let sides = [LEFT_DIR, RIGHT_DIR].map(|side| copies.path().join(side));
+    for side in &sides {
+        std::fs::create_dir(side).map_err(fail)?;
+    }
+    Ok((copies, sides))
+}
+
 /// Write `version` to `path` in a new tree, its executable bit on the file when `bits` are
 /// there. The copy is temporary, so it is not synced.
-fn copy_out(version: &Version, bits: Bits, path: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_out(version: &Version, bits: Bits, path: &Path) -> std::io::Result<()> {
     if *version != Version::Absent
         && let Some(dir) = path.parent()
     {

@@ -27,6 +27,9 @@ pub enum Window {
     /// `stage`, `unstage` and `discard`: the merge window beside git's changed files, choosing
     /// which changes go into the index or stay in the working tree.
     Select { select: Select, proposal: Option<SelectProposal> },
+    /// The merge window beside the changed files of a jj commit, choosing which changes go to
+    /// another commit or stay.
+    SelectParts(SelectParts),
     /// The two-way diff window.
     Diff(Diff),
     /// `diff LEFT_DIR RIGHT_DIR`: the files that differ, each opening in the diff window.
@@ -213,6 +216,18 @@ pub struct ConvergeReview {
 pub struct Select {
     pub action: Action,
     /// Only the changes at or below these paths; none for every tracked path.
+    pub paths: Vec<PathBuf>,
+}
+
+/// A choice among the changes of a jj commit (spec §7.5.8). Only a host opens it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectParts {
+    /// The revset of the commit with the changes.
+    pub from: String,
+    /// The revset of the commit that the kept changes go to. None: the dropped changes leave
+    /// the commit.
+    pub into: Option<String>,
+    /// Only the changes at or below these paths; none for all.
     pub paths: Vec<PathBuf>,
 }
 

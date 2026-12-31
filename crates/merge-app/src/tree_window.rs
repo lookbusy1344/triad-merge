@@ -17,6 +17,7 @@ use merge_core::journal::{InputHashes, Journal as JournalFile, RestoreError};
 use merge_core::merge3::{LEFT, RIGHT, Source};
 use merge_core::unusual::escaped;
 use merge_session::SessionError;
+use merge_session::commit_select::CommitSelection;
 use merge_session::dir_diff;
 use merge_session::edit::{self, Chosen};
 use merge_session::edit_tree::{self, Step, Tree, TreeError};
@@ -27,7 +28,7 @@ use merge_session::replay::PathReplay;
 use merge_session::repository::RunRepository;
 use merge_session::session::PendingOutput;
 use merge_view::rows::PaneError;
-use vcs::RepoKind;
+use vcs::{IdKind, RepoKind};
 
 use crate::closing::{WriteTask, problem_of};
 use crate::decorations::Fit;
@@ -219,9 +220,11 @@ fn page_settings(
         title: Some(
             strings::shown_path(&dir_diff::display(tree.entries()[ix].path())).into_owned(),
         ),
-        // Only jj reads the markers of a selection back.
-        notice: (base.repo != Some(RepoKind::Git) && edit::holds_markers(document))
-            .then(strings::selection_markers),
+        // Only a diff editor of jj reads the markers of a selection back.
+        notice: (base.repo != Some(RepoKind::Git)
+            && !tree.goes_to_commits()
+            && edit::holds_markers(document))
+        .then(strings::selection_markers),
         ..base.clone()
     }
 }
@@ -247,6 +250,34 @@ pub fn git_start(
         title: Some(strings::selection_title(action).to_string()),
         // One journal for each command in a repository: its hash says which changes it is of.
         journal_name: repo.found().map(|repo| repo.root.join(command)),
+        ..base
+    };
+    TreeStart { tree, repo: repo.kind(), settings, errors, proposed }
+}
+
+/// What the window on the changes of a jj commit opens with, in the repository `repo`. A save
+/// ends the window, because it gives the commits new content.
+#[must_use]
+pub fn parts_start(
+    selection: CommitSelection,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+) -> TreeStart {
+    let CommitSelection { selection, source, destination } = selection;
+    let Selection { tree, left, proposed } = selection;
+    let source = source.id(IdKind::Change);
+    let to = destination.as_ref().map(|to| to.id(IdKind::Change));
+    let note: Vec<String> = std::iter::once(strings::parts_note(source, to))
+        .chain(left.iter().map(strings::left_out))
+        .collect();
+    let tree = tree.described(note.join("\n"), [&strings::parent_side(), source]);
+    let settings = WindowSettings {
+        title: Some(strings::parts_title(to.is_some()).to_string()),
+        journal_name: repo.found().map(|repo| {
+            let commit = repo.root.join(source);
+            to.map_or_else(|| commit.clone(), |to| commit.join(to))
+        }),
         ..base
     };
     TreeStart { tree, repo: repo.kind(), settings, errors, proposed }
@@ -574,7 +605,8 @@ impl TreeWindow {
     }
 
     fn save_in_place(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        self.save(After::Stay, window, cx);
+        let after = if self.tree.goes_to_commits() { After::Exit } else { After::Stay };
+        self.save(after, window, cx);
     }
 
     fn save_and_exit(&mut self, _: &SaveAndExit, window: &mut Window, cx: &mut Context<Self>) {

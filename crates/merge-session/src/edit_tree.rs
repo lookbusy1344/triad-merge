@@ -15,8 +15,9 @@ use tempfile::TempDir;
 use vcs::VcsError;
 /// The refusal of a sparse index, which git's listings cannot read.
 pub use vcs_git::select::SparseIndex;
-use vcs_git::select::{IndexSave, SelectError};
+use vcs_git::select::{IndexSave, Pick, SelectError};
 
+use crate::commit_select::CommitSink;
 use crate::dir_diff::{self, DirDiffError};
 use crate::edit::{self, Bits, Chosen, Lines, OnDisk, Target, Version};
 use crate::invocation::Edit;
@@ -87,6 +88,9 @@ pub enum TreeError {
     /// A command that writes git's index, in a jj repository.
     #[error("{command} needs a git repository; in a jj repository, use {instead}")]
     NeedsGit { command: &'static str, instead: &'static str },
+    /// A command that writes jj commits, in a git repository.
+    #[error("{command} needs a jj repository")]
+    NeedsJj { command: &'static str },
 }
 
 impl TreeError {
@@ -174,8 +178,21 @@ impl Entry {
         self.target.whole()
     }
 
-    /// The path as git's repository names it.
-    fn git_path(&self) -> Result<&Utf8Path, VcsError> {
+    /// What a save of `chosen` puts at the path.
+    pub(crate) fn pick(&self, chosen: &Chosen) -> Result<Pick, SessionError> {
+        self.target.pick(chosen)
+    }
+
+    /// Whether the file of the version on `side` is executable, or of the other version when
+    /// that side has no file.
+    pub(crate) fn executable(&self, side: usize) -> bool {
+        let versions = self.versions();
+        let bit = |side: usize| versions[side].executable();
+        bit(side).or_else(|| bit(1 - side)).unwrap_or_default()
+    }
+
+    /// The path as the repository names it.
+    pub(crate) fn git_path(&self) -> Result<&Utf8Path, VcsError> {
         Utf8Path::from_path(&self.path).ok_or_else(|| VcsError::NotUtf8(self.path.clone()))
     }
 
@@ -223,6 +240,8 @@ pub(crate) enum Sink {
         /// file.
         files: Option<BTreeMap<PathBuf, OnDisk>>,
     },
+    /// jj commits. OUTPUT, the working copy, follows `@`.
+    Commit(Box<CommitSink>),
     /// OUTPUT, git's working tree, which other programs write too.
     WorkingTree {
         /// Each entry by its path, as triad read it or last wrote it. One that another
@@ -306,6 +325,13 @@ impl Tree {
     #[must_use]
     pub fn copies(&self) -> Option<&Path> {
         self.copies.as_ref().map(TempDir::path)
+    }
+
+    /// Whether the selection goes into jj commits. The write gives them new content, so the tree
+    /// takes only one.
+    #[must_use]
+    pub fn goes_to_commits(&self) -> bool {
+        matches!(self.sink, Sink::Commit(_))
     }
 
     /// Remove the copies, for a process that ends without running destructors. The tree can
@@ -419,6 +445,7 @@ impl Tree {
             Sink::Output => write_files(&kept, &gone, |entry, chosen, write| {
                 Ok(write(entry, chosen, &|| Ok(()))?)
             }),
+            Sink::Commit(commits) => commits.write(kept.into_iter().chain(gone)),
             Sink::Index { index, files } => {
                 if let Some(files) = files {
                     for Entry { path, target } in &self.entries {

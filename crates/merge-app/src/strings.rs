@@ -2319,6 +2319,25 @@ pub(crate) fn selection_sides(action: Action) -> [SharedString; 2] {
     }
 }
 
+/// The title of the window that chooses among the changes of a commit: those that move to another
+/// commit, or those that stay.
+pub(crate) fn parts_title(moves: bool) -> SharedString {
+    if moves { t!("select-title-move") } else { t!("select-title-restore") }
+}
+
+/// What a save does with the changes of the commit `source`.
+pub(crate) fn parts_note(source: &str, destination: Option<&str>) -> String {
+    match destination {
+        Some(to) => t!("select-note-move", source = source, destination = to),
+        None => t!("select-note-restore", source = source),
+    }
+}
+
+/// The name of the content that a commit has from its parents.
+pub(crate) fn parent_side() -> SharedString {
+    t!("role-parent")
+}
+
 /// Why a changed path is not in the list.
 pub(crate) fn left_out(left: &Left) -> String {
     let path = shown_path(left.path.as_str());

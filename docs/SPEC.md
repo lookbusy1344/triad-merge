@@ -1084,6 +1084,22 @@ A change is divergent when two or more visible commits have its change ID. This 
   - With `--json`, the write prints one line on standard output in place of the report: the object that `--headless --json` prints, with `"event": "write"` and `"command": "converge"` in addition. A close without a write prints nothing.
 - `--headless` writes the conflicts into the solution, as `jj converge` does. The window lets the user resolve them before the write.
 
+#### 7.5.8 Select changes in a commit
+
+A host application (`docs/embedding.md`) opens this window on the changes of one jj commit. It is the window that `edit` opens on two directories (§6.1). There is no command for it: `jj squash -i --tool triad` and `jj restore -i --tool triad` do the same work.
+
+| Request | Title | The save |
+|---|---|---|
+| `Request::move_changes` | Move changes | The kept changes go to the destination. The others stay in the source |
+| `Request::restore_changes` | Restore changes | The dropped changes leave the commit, which gets the content of its parents there |
+
+- Every change starts kept. The note over the list names the commits by their change IDs. The panes are Parent and the change ID of the source.
+- With paths, the window lists only the files at or below one. A path in conflict, a submodule and a file past `max-file-size-mib` are left out. The note names each one and the reason.
+- With nothing to choose, no window opens.
+- A save writes one jj operation, "move changes in triad" or "restore changes in triad", and ends the window. Save operates as Save and Exit, because the commits have new content after the write. A choice that changes nothing writes no operation.
+- A move that empties the source abandons it and joins the descriptions, as `jj squash` does.
+- When the changes of the source are different from those that the window shows, the save writes nothing. It says so, and the window stays open.
+
 ### 7.6 git's index
 
 `stage`, `unstage` and `discard` choose changes in a git repository, down to single lines, in the window `edit` opens on two directories (§6.1). git has no hook for a diff editor, so they are commands of triad's own.

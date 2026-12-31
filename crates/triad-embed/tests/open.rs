@@ -882,6 +882,41 @@ mod jj_repo {
         assert_eq!(ends.outcomes(), [Outcome::Done]);
     }
 
+    fn root(fixture: &Fixture) -> &Path {
+        fixture.root().as_std_path()
+    }
+
+    #[gpui_kit::test]
+    fn a_selection_moves_only_the_changes_at_its_paths(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = Fixture::colocated();
+        let low = fixture.commit("low\n", &[("a.txt", b"a\n")]);
+        let files: &[(&str, &[u8])] = &[("a.txt", b"A\n"), ("dir/b.txt", b"b\n")];
+        let high = fixture.commit_on(&[&low], "high\n", files);
+        fixture.check_out(&[&high]);
+        fixture.check_out_to_disk();
+        let paths = vec!["dir".into()];
+        let request = Request::move_changes(root(&fixture), &high.commit, &low.commit, paths);
+        let (opened, ends) = open(cx, request);
+        press(cx, window(opened), "secondary-s");
+        assert_eq!(ends.outcomes(), [Outcome::Done]);
+        assert_eq!(cx.windows(), []);
+        let low = fixture.tree_text(&fixture.latest(&low));
+        assert_eq!(
+            low.into_iter().collect::<Vec<_>>(),
+            [("a.txt".to_owned(), "a\n".to_owned()), ("dir/b.txt".to_owned(), "b\n".to_owned()),]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_selection_without_changes_ends_without_a_window(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = one_commit();
+        let (opened, ends) = open(cx, Request::restore_changes(root(&fixture), "@", Vec::new()));
+        assert!(matches!(opened, Ok(None)), "{opened:?}");
+        assert_eq!(ends.outcomes(), [Outcome::Done]);
+    }
+
     /// [`one_commit`] with `a.txt` edited on disk.
     fn edited() -> Fixture {
         let fixture = one_commit();

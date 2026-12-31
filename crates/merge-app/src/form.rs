@@ -160,6 +160,7 @@ pub(crate) fn load(
         Window::Merge(merge) => load_merge(merge, repo, base, errors, measured),
         Window::Edit(edit) => load_edit(&edit, &repo, base, errors),
         Window::Select { select, .. } => load_select(&select, listing, &repo, base, errors),
+        Window::SelectParts(_) => load_parts(listing, &repo, base, errors),
         Window::Resolve(resolve) => load_resolve(resolve, repo, base, errors),
         Window::OpenDialog => Ok(load_open_dialog(&repo, base)),
         Window::Diff(diff) => load_diff(diff, repo, base, errors, measured),
@@ -331,6 +332,20 @@ fn load_select(
         return Err(FormError::Empty("the selection has no changes to open"));
     };
     let start = tree_window::git_start(select.action, selection, repo, base, errors);
+    Ok(window(move |outlet, cx| tree_window::start(start, outlet.finish, cx)))
+}
+
+/// The choice among the changes of a jj commit (spec §7.5.8).
+fn load_parts(
+    listing: Option<Listing>,
+    repo: &RunRepository,
+    base: WindowSettings,
+    errors: Vec<String>,
+) -> Result<Loaded, FormError> {
+    let Some(selection) = listing.and_then(Listing::parts) else {
+        return Err(FormError::Empty("the commit has no changes to open"));
+    };
+    let start = tree_window::parts_start(selection, repo, base, errors);
     Ok(window(move |outlet, cx| tree_window::start(start, outlet.finish, cx)))
 }
 

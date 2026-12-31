@@ -9,6 +9,7 @@ use vcs_git::GitRepository;
 /// The refusals of `split` in git.
 pub use vcs_git::split::GitSplitError;
 use vcs_jj::JjRepository;
+pub use vcs_jj::PartsError;
 /// The reports the front ends show.
 pub use vcs_jj::{
     AbsorbHunk, AbsorbRequest, Absorbed, ChangeVersion, CommitEffect, Destination, Evolog,
@@ -40,11 +41,22 @@ pub enum Listing {
     Converge(Divergences),
     Interdiff(crate::native::InterdiffListing),
     InterdiffFile(crate::native::InterdiffFile),
+    /// The changes of a commit, to choose a part of them.
+    Parts(Box<crate::commit_select::CommitSelection>),
     /// The changes git's `stage`, `unstage` or `discard` chooses among.
     Selection(crate::git_select::Selection),
 }
 
 impl Listing {
+    /// The changes of a commit to choose among; none for another form's listing.
+    #[must_use]
+    pub fn parts(self) -> Option<crate::commit_select::CommitSelection> {
+        match self {
+            Self::Parts(listed) => Some(*listed),
+            _ => None,
+        }
+    }
+
     /// The stack window's listing; none for another form's.
     #[must_use]
     pub fn stack(self) -> Option<Stacked> {
@@ -301,7 +313,7 @@ pub fn split(
 }
 
 /// Each of `paths`, relative to `cwd`, relative to `root`.
-fn relative_to(
+pub(crate) fn relative_to(
     root: &Utf8Path,
     cwd: &Path,
     paths: &[std::path::PathBuf],

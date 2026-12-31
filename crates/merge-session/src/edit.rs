@@ -165,7 +165,7 @@ impl Version {
         Ok(())
     }
 
-    fn executable(&self) -> Option<bool> {
+    pub(crate) fn executable(&self) -> Option<bool> {
         match self {
             Self::File { executable, .. } => Some(*executable),
             Self::Absent | Self::Link(_) => None,

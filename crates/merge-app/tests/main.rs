@@ -11,6 +11,7 @@ mod absorb;
 mod choices;
 mod chrome;
 mod collapse;
+mod commit_select;
 mod common;
 mod converge;
 mod diff;
