@@ -129,6 +129,14 @@ Push only on explicit request. To push `main`, run `jj bookmark set main -r @-`,
   - Tests, `testing.rs` modules, benchmarks and examples can unwrap and panic. `clippy.toml` exempts `#[test]` and `#[cfg(test)]`. Other test support uses one `#![expect(…)]` at its root. Tests use `panic!`, not `unreachable!`.
   - Never drop an error silently. Handle it, return it, or log it with `tracing` and tell why it is safe to continue.
   - Use `Option` for absence, never an error or a sentinel.
+- **Errors that the user sees.** `docs/STYLE.md` § Errors gives the place and the look of each message. quickjj has the same rules. For each action that can fail:
+  - Show the failure in a window that the user can see. A log alone is not sufficient for work that the user started.
+  - Give the full reason, and let the user copy it. Never cut the text of an error without a way to read all of it.
+  - Show nothing when the user cancels. A file dialog that fails is a failure, not a cancel.
+  - Never lose a failure when a window closes. If a write fails while a close waits, keep the window open and show the error. If the window is gone, give the error to its opener through `Finish`.
+  - Never report success for a write that failed.
+  - Let the user get to each message and its buttons with the keyboard. Enter on a button with the focus presses that button, never the default action. If a view binds Enter, exclude the key context of its buttons (`button::CONTEXT`).
+  - Test the failure, the close during the failure, and Enter on Cancel.
 - **Named constants.** No magic numbers.
 - **UI style.** Give a view the correct style when you first build it. Read `docs/STYLE.md`, then the Zed view that its § Working from Zed names (Zed is at `~/Documents/dev/other/zed`). Build from `tool_window`, `pick_list`, `menu_button` and `toolbar`. If a second view must have a part, make the part shared, never copied. Test the layout against STYLE.md (`tool_window::assert_frame` in `crates/merge-app/tests/common/mod.rs`). Then run the app and look at the view before you call it done.
 - **Borrow before you copy.** Files are large, and triad holds them in many copies.

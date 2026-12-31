@@ -48,6 +48,41 @@ Other chrome sizes are constants. Secondary text, such as field labels, uses `mu
 
 ## Errors
 
+### Place of a message
+
+The place of a message tells what it is about, as in Zed and quickjj.
+
+| Message | Place |
+|---|---|
+| Work of the user that failed | A card at the lower right (§ Cards) |
+| A save that failed, or another question that must have an answer | A prompt |
+| A problem that stays until its cause goes away, such as a file watch that stopped | The status bar or the status line, with a warning icon |
+| A state of the content with actions, such as conflict markers in a file | A banner over the panes |
+| Progress, a result, or the reason why a button is off | The status line, or the status bar |
+| An error in a field or in the open dialog | Next to the field |
+| Content that triad cannot show, such as an image it cannot read | In the place of that content, as alert text |
+| Work that the user cancelled | No message |
+
+- **Reason:** give the full reason. If the place cuts the text, one action shows all of it. The user can copy each error.
+- **Field:** the user corrects the error in that field, so the text stays there. A card puts the reason far from the field.
+- **Cancel:** a file dialog that fails is a failure, not a cancel.
+- **Log:** work that the user started never fails only in the log.
+- **Close:** if a write fails while a close waits, the window stays open with the reason. Never report success for a write that failed.
+- **Host:** `End::problems` of `triad-embed` holds each problem that the user did not read. The user read a message when they closed it or answered it. A message that is still open when its window goes counts as not read.
+- **Keys:** the user can get to each message and its buttons with the keyboard. Enter on a button with the focus presses that button, never the default action. Buttons in a view that binds Enter are in the `TriadButtons` key context.
+
+### Cards
+
+The figures are those of `MessageNotification` in Zed (`crates/workspace/src/notifications.rs`), and quickjj has the same card.
+
+- **Place:** over the lower right corner of the content, 12 px from the edges and above the status bar. No pane moves. Cards are 8 px apart, with the newest at the bottom.
+- **Card:** 448 px wide, or the width of a smaller window. It is a raised surface (§ Elevation) with a padding of 12 px and gaps of 8 px.
+- **Content:** a 12 px error icon in `danger` on the first line, then the title in `foreground` and the reason in `muted_foreground`. The text wraps. It is at most 60 % as tall as the window, then it scrolls.
+- **Buttons:** **Copy Message** and **Close** are icons at the upper right. Other buttons are below the text, 4 px apart.
+- **Life:** a card stays until the user closes it or starts the same work again. A new failure replaces the one before it of the same work.
+
+### Text of an error
+
 Each error and warning uses `alert::style`: 12 px chrome text on 16 px lines, as in a tooltip and the status bar. The text wraps and has a status colour. An error on the background is `danger`, with the accessible role of an alert.
 
 A banner across a window uses `alert::banner_style`. It has a `danger` fill, or `warning` for a warning. Its text has the almost black colour of the theme: `foreground` in a light theme and `background` in a dark theme. The reason is that `danger_foreground` and `warning_foreground` of the theme are below 4.5:1 on those fills. The banner keeps 12 px text in a window whose base text is the text of the editor.
