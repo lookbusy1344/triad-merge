@@ -10,21 +10,18 @@ pub(crate) const RESOLVED: i32 = 0;
 pub(crate) const CONFLICTS: i32 = 1;
 pub(crate) const ERROR: i32 = 3;
 
-static SCRATCH: std::sync::LazyLock<tempfile::TempDir> =
-    std::sync::LazyLock::new(|| tempfile::tempdir().expect("a scratch directory"));
-
 /// The binary in `dir`, with no settings file, no git config and no user jj config.
 pub(crate) fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
-    triad_with_jj_config(dir, &SCRATCH.path().join("no-jjconfig.toml"), args)
+    triad_with_jj_config(dir, &crate::no_file("no-jjconfig.toml"), args)
 }
 
 /// The binary in `dir`, with no settings file, no git config and the user jj config at
 /// `jj_config`.
 fn triad_with_jj_config(dir: &Utf8Path, jj_config: &std::path::Path, args: &[&str]) -> Output {
     Command::new(BINARY)
-        .env("TRIAD_LOG_DIR", SCRATCH.path())
-        .env("TRIAD_CONFIG", SCRATCH.path().join("no-config.triad"))
-        .env("GIT_CONFIG_GLOBAL", SCRATCH.path().join("no-gitconfig"))
+        .env("TRIAD_LOG_DIR", crate::log_dir())
+        .env("TRIAD_CONFIG", crate::no_file("no-config.triad"))
+        .env("GIT_CONFIG_GLOBAL", crate::no_file("no-gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("JJ_CONFIG", jj_config)
         .env_remove("TRIAD_LOG")
@@ -252,7 +249,8 @@ mod jj_repo {
     #[test]
     fn resolve_in_a_commit_writes_the_result_there_and_reports_the_descendants() {
         let (fixture, merge, child) = stacked();
-        let commands = SCRATCH.path().join("pick-right.jsonl");
+        let dir = tempfile::tempdir().expect("a directory for the commands");
+        let commands = dir.path().join("commands.jsonl");
         std::fs::write(&commands, br#"{"Pick":{"region":0,"sources":[{"Side":1}]}}"#)
             .expect("the commands are written");
         let args = [
@@ -287,7 +285,8 @@ mod jj_repo {
     fn a_dry_run_reports_and_leaves_the_commit_conflicted() {
         let (fixture, merge, child) = stacked();
         let operations = fixture.operation_count();
-        let commands = SCRATCH.path().join("pick-left.jsonl");
+        let dir = tempfile::tempdir().expect("a directory for the commands");
+        let commands = dir.path().join("commands.jsonl");
         std::fs::write(&commands, br#"{"Pick":{"region":0,"sources":[{"Side":0}]}}"#)
             .expect("the commands are written");
         let args = [

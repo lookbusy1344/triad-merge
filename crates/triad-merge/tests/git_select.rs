@@ -16,9 +16,6 @@ const NEW: &[u8] = b"a\nB\nc\nD\ne\n";
 const FIRST: &[u8] = b"a\nB\nc\nd\ne\n";
 const SECOND: &[u8] = b"a\nb\nc\nD\ne\n";
 
-static SCRATCH: std::sync::LazyLock<tempfile::TempDir> =
-    std::sync::LazyLock::new(|| tempfile::tempdir().expect("a scratch directory"));
-
 fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
     command(dir).args(args).output().expect("binary runs")
 }
@@ -26,11 +23,11 @@ fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
 fn command(dir: &Utf8Path) -> Command {
     let mut command = Command::new(BINARY);
     command
-        .env("TRIAD_LOG_DIR", SCRATCH.path())
-        .env("TRIAD_CONFIG", SCRATCH.path().join("no-config.triad"))
-        .env("GIT_CONFIG_GLOBAL", SCRATCH.path().join("no-gitconfig"))
+        .env("TRIAD_LOG_DIR", crate::log_dir())
+        .env("TRIAD_CONFIG", crate::no_file("no-config.triad"))
+        .env("GIT_CONFIG_GLOBAL", crate::no_file("no-gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("JJ_CONFIG", SCRATCH.path().join("no-jjconfig.toml"))
+        .env("JJ_CONFIG", crate::no_file("no-jjconfig.toml"))
         .env_remove("TRIAD_LOG")
         .current_dir(dir);
     command

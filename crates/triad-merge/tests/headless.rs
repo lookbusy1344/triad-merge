@@ -10,15 +10,13 @@ use std::process::{Command, Output};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_triad-merge");
 
-/// The binary, logging into a directory that outlives the process but not the test run, and
-/// reading a settings file that does not exist, so tests leave the user's directories alone.
+/// The binary with the shared log directory and a settings file that does not exist, so that tests
+/// do not use the directories of the user.
 fn command() -> Command {
-    static LOGS: std::sync::LazyLock<tempfile::TempDir> =
-        std::sync::LazyLock::new(|| tempfile::tempdir().expect("log dir"));
     let mut command = Command::new(BINARY);
     command
-        .env("TRIAD_LOG_DIR", LOGS.path())
-        .env("TRIAD_CONFIG", LOGS.path().join("no-config.triad"))
+        .env("TRIAD_LOG_DIR", crate::log_dir())
+        .env("TRIAD_CONFIG", crate::no_file("no-config.triad"))
         .env_remove("TRIAD_LOG");
     command
 }

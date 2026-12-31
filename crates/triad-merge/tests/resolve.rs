@@ -21,7 +21,7 @@ const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 /// The binary in `dir`, logging into a directory that outlives the process but not the test
 /// run, and reading no settings file, no user or system git config and no user jj config.
 fn triad(dir: &Utf8Path, args: &[&str]) -> Output {
-    triad_with_jj_config(dir, &LOGS.path().join("no-jjconfig.toml"), args)
+    triad_with_jj_config(dir, &crate::no_file("no-jjconfig.toml"), args)
 }
 
 /// The token on the first line of the text of `resolve --inspect`, and the lines after it.
@@ -40,15 +40,12 @@ fn take_listing(json: &mut serde_json::Value) -> String {
     token
 }
 
-static LOGS: std::sync::LazyLock<tempfile::TempDir> =
-    std::sync::LazyLock::new(|| tempfile::tempdir().expect("log dir"));
-
 /// As [`triad`], with `jj_config` as the user's jj config.
 fn triad_with_jj_config(dir: &Utf8Path, jj_config: &std::path::Path, args: &[&str]) -> Output {
     Command::new(BINARY)
-        .env("TRIAD_LOG_DIR", LOGS.path())
-        .env("TRIAD_CONFIG", LOGS.path().join("no-config.triad"))
-        .env("GIT_CONFIG_GLOBAL", LOGS.path().join("no-gitconfig"))
+        .env("TRIAD_LOG_DIR", crate::log_dir())
+        .env("TRIAD_CONFIG", crate::no_file("no-config.triad"))
+        .env("GIT_CONFIG_GLOBAL", crate::no_file("no-gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("JJ_CONFIG", jj_config)
         .env_remove("TRIAD_LOG")

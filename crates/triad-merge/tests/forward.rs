@@ -89,7 +89,7 @@ fn the_stand_in_names_its_arguments_and_defaults_to_3() {
 fn the_console_binary_forwards_window_forms() {
     let result = Command::new(env!("CARGO_BIN_EXE_triad-merge"))
         .args(["b", "l", "r", "o"])
-        .env("TRIAD_LOG_DIR", std::env::temp_dir().join("triad-forward-test-logs"))
+        .env("TRIAD_LOG_DIR", crate::log_dir())
         .output()
         .expect("binary runs");
     assert_eq!(result.status.code(), Some(3));
