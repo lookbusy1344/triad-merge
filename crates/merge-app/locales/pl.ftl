@@ -21,6 +21,7 @@ go-to-line-field = Numer wiersza
 no-matches = Brak dopasowań
 close = Zamknij
 copy-message = Kopiuj komunikat
+file-dialog-failed = Nie można pokazać okna wyboru pliku: { $error }
 settings-errors = Plik ustawień zawiera błędy: { $errors }
 
 ## Save, cancel and restore questions
@@ -31,7 +32,6 @@ prompt-keep-editing = Edytuj dalej
 prompt-discard-detail = Odrzucenie niczego nie zapisuje, a scalanie pozostaje nierozwiązane w git lub jj.
 prompt-discard = Odrzuć
 prompt-cannot-write = Nie można zapisać wyniku
-prompt-cannot-write-copy = Nie można zapisać kopii
 prompt-cannot-record = Repozytorium nie zarejestrowało zapisu
 prompt-no-output = To okno nie ma pliku wyjściowego.
 prompt-quit = Zakończ

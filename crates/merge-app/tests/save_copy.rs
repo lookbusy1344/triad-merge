@@ -9,6 +9,7 @@ use std::time::Duration;
 use common::{act, clean_merge as clean, conflict_merge as conflict, open_with};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use merge_app::notice::Work;
 use merge_app::window::SAVE_NOTE_ID;
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::document::{MergeDocument, OutputEnding};
@@ -134,7 +135,7 @@ fn a_copy_over_an_existing_file_replaces_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_failed_copy_alerts_and_leaves_the_window_and_journal_alone(cx: &mut TestAppContext) {
+fn a_failed_copy_shows_a_card_and_leaves_the_window_and_journal_alone(cx: &mut TestAppContext) {
     let s = Session::open(cx, conflict(), OutputEnding::Keep);
     // Pick right in the conflict: a change the journal records.
     s.press(cx, "secondary-alt-down");
@@ -143,13 +144,18 @@ fn a_failed_copy_alerts_and_leaves_the_window_and_journal_alone(cx: &mut TestApp
     assert_eq!(journal.len(), 1, "the pick is journalled");
     let text = cx.read(|cx| s.view.read(cx).document().text());
     s.copy(cx, &s.path("no-such-dir").join("copy"));
-    assert!(cx.has_pending_prompt());
-    cx.simulate_prompt_answer("OK");
-    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    let ids = Work::Copy.ids();
+    let reason = crate::common::label(cx, s.window, ids.text);
+    let start = format!("cannot write {}: ", s.path("no-such-dir").join("copy").display());
+    assert!(reason.starts_with(&start), "{reason}");
     assert_eq!(s.finished.codes(), []);
     assert_eq!(s.note(cx), None);
     assert_eq!(cx.read(|cx| s.view.read(cx).document().text()), text);
     assert_eq!(s.journal(cx), journal);
+    // A copy that succeeds removes the card.
+    s.copy(cx, &s.path("copy"));
+    assert!(!crate::common::shows(cx, s.window, ids.text));
     // The window still saves to OUTPUT.
     s.press(cx, "secondary-q");
     assert_eq!(read(&s.path("out")), b"a\nR\nc\n");
@@ -296,4 +302,20 @@ fn copies_to_one_path_land_in_the_order_asked(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(read(&copy), b"a\nR\nc\n");
     assert_eq!(s.note(cx).as_deref(), Some("Copy saved, resolved"));
+}
+
+#[gpui_kit::test]
+fn a_file_dialog_that_does_not_show_gives_a_card(cx: &mut TestAppContext) {
+    let s = Session::open(cx, clean(), OutputEnding::Keep);
+    let failed = merge_app::notice::FileDialogError(std::io::Error::other("no portal").into());
+    crate::common::act(cx, s.window, |window, cx| {
+        s.view.update(cx, |view, cx| view.copy_picked(Err(failed), window, cx));
+    });
+    let id = Work::FileDialog.ids().text;
+    assert_eq!(crate::common::label(cx, s.window, id), "Cannot show the file dialog: no portal");
+    // A cancel gives no message, and the card of the earlier dialog goes.
+    crate::common::act(cx, s.window, |window, cx| {
+        s.view.update(cx, |view, cx| view.copy_picked(Ok(None), window, cx));
+    });
+    assert!(!crate::common::shows(cx, s.window, id));
 }

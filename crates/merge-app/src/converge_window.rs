@@ -1955,6 +1955,12 @@ impl Render for ConvergeWindow {
                 .child(files),
         )
         .children(self.render_footer(cx));
-        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
+        notice::over(
+            frame,
+            |this: &mut Self| &mut this.notice.cards,
+            &self.notice.cards,
+            window,
+            cx,
+        )
     }
 }

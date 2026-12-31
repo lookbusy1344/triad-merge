@@ -10,8 +10,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, IntoElement as _, SharedString,
-    Window,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, IntoElement as _, Window,
 };
 use merge_core::diff2::Side;
 use merge_core::document::MergeDocument;
@@ -24,13 +23,12 @@ use vcs::{CommitId, RevSpec};
 use super::{DiffLookup, DiffSettings, DiffWindow, Origin, SIDES, index};
 use crate::child_window::{self, Child};
 use crate::load_error::LoadError;
+use crate::notice::Work;
 use crate::window::{MergeWindow, WindowSettings};
 use crate::{ExitCode, alert, ignore_closed_view, strings};
 
 /// The element id of the button that opens the merge window.
 pub const RESOLVE_ID: &str = "diff-resolve";
-/// The element id of the banner that says why Resolve opened nothing.
-pub const RESOLVE_FAILED_ID: &str = "diff-resolve-failed";
 /// The element id of the button that brings back the merge window a diff stands in for.
 pub const SHOW_MERGE_ID: &str = "diff-show-merge";
 
@@ -170,9 +168,6 @@ pub(super) struct Resolving {
     markers: [bool; 2],
     /// The merge window Resolve opened.
     merging: Child,
-    /// Why the last Resolve, or the merge window this diff window stands in for, opened
-    /// nothing.
-    failed: Option<SharedString>,
     /// The merge window this diff stands in for, which Show as merge brings back; its end
     /// is this window's end (spec §7.5.4).
     merge_view: Option<Entity<MergeWindow>>,
@@ -184,7 +179,6 @@ impl Resolving {
             help: settings.conflict_help.clone(),
             markers,
             merging: Child::Idle,
-            failed: settings.failed.clone(),
             merge_view: None,
         }
     }
@@ -192,9 +186,6 @@ impl Resolving {
     /// Take the markers of the text a recompute installed.
     pub(super) fn install(&mut self, markers: [bool; 2]) {
         self.markers = markers;
-        if !markers[index(Side::Right)] {
-            self.failed = None;
-        }
     }
 }
 
@@ -261,7 +252,7 @@ impl DiffWindow {
             return;
         }
         self.resolving.merging = Child::Opening;
-        self.resolving.failed = None;
+        self.cards.clear(Work::Resolve);
         cx.notify();
         let Some(loaded) = self.finish.read_repository(cx, move || (*resolver).load()) else {
             return;
@@ -306,7 +297,7 @@ impl DiffWindow {
             Err(error) => {
                 tracing::warn!(%error, "the conflict did not open");
                 self.resolving.merging = Child::Idle;
-                self.resolving.failed = Some(crate::error_text::describe(&error).into());
+                self.cards.fail(Work::Resolve, crate::error_text::describe(&error));
             }
         }
         cx.notify();
@@ -322,12 +313,12 @@ impl DiffWindow {
         cx.notify();
     }
 
-    /// The banners over the sides that hold conflict markers, and why Resolve failed.
+    /// The banners over the sides that hold conflict markers.
     pub(super) fn render_markers(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let sides = SIDES.into_iter().filter(|side| self.resolving.markers[index(*side)]);
         // The first banner holds Show as merge, where this diff stands in for a merge window.
         let toggle = self.resolving.merge_view.as_ref().and(sides.clone().next());
-        let mut banners: Vec<_> = sides
+        sides
             .map(|side| {
                 let id = markers_banner_id(side);
                 if toggle == Some(side) {
@@ -357,13 +348,6 @@ impl DiffWindow {
                 };
                 alert::warning_banner(id, text, cx).into_any_element()
             })
-            .collect();
-        banners.extend(
-            self.resolving
-                .failed
-                .clone()
-                .map(|text| alert::warning_banner(RESOLVE_FAILED_ID, text, cx).into_any_element()),
-        );
-        banners
+            .collect()
     }
 }

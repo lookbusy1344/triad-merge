@@ -6,10 +6,9 @@
 use std::path::Path;
 
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
-use merge_app::diff_window::{
-    DiffWindow, RESOLVE_FAILED_ID, RESOLVE_ID, SHOW_MERGE_ID, markers_banner_id,
-};
+use merge_app::diff_window::{DiffWindow, RESOLVE_ID, SHOW_MERGE_ID, markers_banner_id};
 use merge_app::dir_window::{self, DirStart, DirWindow, Source, file_id};
+use merge_app::notice::Work;
 use merge_app::window::{NOTICE_BANNER_ID, SHOW_DIFF_ID, pick_id};
 use merge_app::{ExitCode, MergeWindow, WindowSettings};
 use merge_core::diff::DiffOptions;
@@ -21,7 +20,8 @@ use vcs::testing::Entry;
 use vcs_jj::config::ConfigEnv;
 
 use crate::common::{
-    Started, act, click_and_wait as click, label, only_window, press_and_wait as press, windows,
+    Started, act, click_and_wait as click, label, only_window, press_and_wait as press, shows,
+    windows,
 };
 use gpui_kit::test::TestWindowExt as _;
 
@@ -63,13 +63,6 @@ fn open(cx: &mut TestAppContext, root: &Path, rev: Option<String>) -> Started<Di
     let started = crate::common::start_tool(cx, start, dir_window::start);
     click(cx, started.window, file_id(0));
     started
-}
-
-fn shows(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> bool {
-    act(cx, window, |window, cx| {
-        window.render_frame(cx);
-        window.try_find(id).is_some()
-    })
 }
 
 fn text(cx: &mut TestAppContext, view: &Entity<DiffWindow>, side: Side) -> String {
@@ -184,7 +177,10 @@ fn a_conflict_that_cannot_open_shows_its_markers_and_says_why(cx: &mut TestAppCo
     let started = open(cx, fixture.root().as_std_path(), None);
     assert_eq!(windows::<MergeWindow>(cx).len(), 0);
     let (diff, _) = only_window::<DiffWindow>(cx);
-    assert_eq!(label(cx, diff, RESOLVE_FAILED_ID), "a.txt: line 1: the conflict is not closed");
+    assert_eq!(
+        label(cx, diff, Work::Resolve.ids().text),
+        "a.txt: line 1: the conflict is not closed"
+    );
     assert!(shows(cx, diff, RESOLVE_ID), "Resolve tries again");
     press(cx, diff, "secondary-w");
     assert_eq!(windows::<DiffWindow>(cx).len(), 0);

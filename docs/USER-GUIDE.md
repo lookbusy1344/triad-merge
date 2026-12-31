@@ -97,6 +97,7 @@ The pick target of a region replaces the picked lines with all of that side. Mer
 | Set syntax colours / soft wrap / visible whitespace / scroll sync on or off | ⌘Y / ⌘R / ⌘E / ⌘K | Ctrl+Y / Ctrl+R / Ctrl+E / Ctrl+K |
 | Find / go to line | ⌘F / ⌘L | Ctrl+F / Ctrl+L |
 | Save and keep the merge open / save and exit / cancel | ⌘S / ⌘Q / ⌘W | Ctrl+S / Ctrl+Q / Ctrl+W |
+| Go to the message of a failure / close it | F6 / Escape | F6 / Escape |
 | Save a copy to a different file, and keep the merge open | ⇧⌘S | Ctrl+Shift+S |
 | Open the settings file | ⌘, | Ctrl+, |
 

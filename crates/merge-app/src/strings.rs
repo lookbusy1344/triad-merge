@@ -179,7 +179,6 @@ pub(crate) mod prompt {
         discard_detail = "prompt-discard-detail";
         discard = "prompt-discard";
         cannot_write = "prompt-cannot-write";
-        cannot_write_copy = "prompt-cannot-write-copy";
         cannot_record = "prompt-cannot-record";
         no_output = "prompt-no-output";
         quit = "prompt-quit";
@@ -2195,6 +2194,11 @@ texts! {
     show_merge = "show-merge";
     /// The accessible name and tooltip of the icon button on a row of the history window.
     history_compare_current = "history-compare-current";
+}
+
+/// Why the file dialog of the platform did not show.
+pub(crate) fn file_dialog_failed(error: &str) -> SharedString {
+    t!("file-dialog-failed", error = error).into()
 }
 
 /// The diff window's banner after a save jj did not snapshot, and why.

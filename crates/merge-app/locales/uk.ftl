@@ -21,6 +21,7 @@ go-to-line-field = Номер рядка
 no-matches = Немає збігів
 close = Закрити
 copy-message = Копіювати повідомлення
+file-dialog-failed = Не вдається показати вікно вибору файлу: { $error }
 settings-errors = У файлі налаштувань є помилки: { $errors }
 
 ## Save, cancel and restore questions
@@ -31,7 +32,6 @@ prompt-keep-editing = Редагувати далі
 prompt-discard-detail = «Відкинути» нічого не записує, і злиття лишається нерозв’язаним у git або jj.
 prompt-discard = Відкинути
 prompt-cannot-write = Не вдається записати результат
-prompt-cannot-write-copy = Не вдається записати копію
 prompt-cannot-record = Репозиторій не записав збереження
 prompt-no-output = У цього вікна немає вихідного файлу.
 prompt-quit = Вийти

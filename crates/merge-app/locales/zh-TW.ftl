@@ -20,6 +20,7 @@ go-to-line-field = 行號
 no-matches = 無相符項目
 close = 關閉
 copy-message = 複製訊息
+file-dialog-failed = 無法顯示檔案對話方塊：{ $error }
 settings-errors = 設定檔有錯誤：{ $errors }
 
 ## Save, cancel and restore questions
@@ -30,7 +31,6 @@ prompt-keep-editing = 繼續編輯
 prompt-discard-detail = 捨棄不會寫入任何內容，合併在 git 或 jj 中仍未解決。
 prompt-discard = 捨棄
 prompt-cannot-write = 無法寫入輸出
-prompt-cannot-write-copy = 無法寫入副本
 prompt-cannot-record = 儲存庫未記錄此次儲存
 prompt-no-output = 此視窗沒有輸出檔案。
 prompt-quit = 結束

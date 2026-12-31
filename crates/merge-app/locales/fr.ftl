@@ -20,6 +20,7 @@ go-to-line-field = Numéro de ligne
 no-matches = Aucun résultat
 close = Fermer
 copy-message = Copier le message
+file-dialog-failed = Impossible d’afficher la boîte de dialogue des fichiers : { $error }
 settings-errors = Le fichier de configuration contient des erreurs : { $errors }
 
 ## Save, cancel and restore questions
@@ -30,7 +31,6 @@ prompt-keep-editing = Continuer l’édition
 prompt-discard-detail = Rien n’est écrit. La fusion reste non résolue dans git ou jj.
 prompt-discard = Abandonner
 prompt-cannot-write = Impossible d’écrire la sortie
-prompt-cannot-write-copy = Impossible d’écrire la copie
 prompt-cannot-record = Le dépôt n’a pas enregistré la sauvegarde
 prompt-no-output = Aucun fichier de sortie.
 prompt-quit = Quitter

@@ -20,6 +20,7 @@ go-to-line-field = Número da linha
 no-matches = Nenhuma ocorrência
 close = Fechar
 copy-message = Copiar mensagem
+file-dialog-failed = Não é possível mostrar a caixa de diálogo de arquivos: { $error }
 settings-errors = O arquivo de configuração tem erros: { $errors }
 
 ## Save, cancel and restore questions
@@ -30,7 +31,6 @@ prompt-keep-editing = Continuar editando
 prompt-discard-detail = Nada é gravado. A mesclagem continua sem resolução no git ou jj.
 prompt-discard = Descartar
 prompt-cannot-write = Não é possível gravar a saída
-prompt-cannot-write-copy = Não é possível gravar a cópia
 prompt-cannot-record = O repositório não registrou o salvamento
 prompt-no-output = Sem arquivo de saída.
 prompt-quit = Sair

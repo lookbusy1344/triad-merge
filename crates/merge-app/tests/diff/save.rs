@@ -54,7 +54,7 @@ fn a_failed_save_says_why_and_keeps_the_edits(cx: &mut TestAppContext) {
     std::fs::create_dir(files.path(Side::Right)).expect("a directory");
     save(cx, &o);
     assert_cannot_save(cx, &files.path(Side::Right));
-    cx.simulate_prompt_answer("OK");
+    cx.simulate_prompt_answer("Keep Editing");
     cx.run_until_parked();
     assert_eq!(o.finished.codes(), []);
     assert_eq!(texts(cx, &o.view, Side::Right).0, "xb\n");
@@ -73,7 +73,7 @@ fn a_failed_save_on_closing_keeps_the_window_open(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer(SAVE);
     cx.run_until_parked();
     assert_cannot_save(cx, &files.path(Side::Right));
-    cx.simulate_prompt_answer("OK");
+    cx.simulate_prompt_answer("Keep Editing");
     cx.run_until_parked();
     assert_eq!(o.finished.codes(), []);
     assert_eq!(texts(cx, &o.view, Side::Right).0, "xb\n");
@@ -144,7 +144,7 @@ fn closing_with_discard_stays_open_when_the_running_save_fails(cx: &mut TestAppC
     cx.simulate_prompt_answer(DISCARD);
     cx.run_until_parked();
     assert!(cx.has_pending_prompt(), "an alert says why");
-    cx.simulate_prompt_answer("OK");
+    cx.simulate_prompt_answer("Keep Editing");
     cx.run_until_parked();
     assert_eq!(o.finished.codes(), []);
     let expected = files.path(Side::Right).display().to_string() + MODIFIED;
@@ -159,7 +159,7 @@ fn a_save_that_succeeds_after_one_that_failed_lets_close_exit(cx: &mut TestAppCo
     std::fs::remove_file(files.path(Side::Right)).expect("removed");
     std::fs::create_dir(files.path(Side::Right)).expect("a directory");
     save(cx, &o);
-    cx.simulate_prompt_answer("OK");
+    cx.simulate_prompt_answer("Keep Editing");
     cx.run_until_parked();
     std::fs::remove_dir(files.path(Side::Right)).expect("the directory goes");
     save(cx, &o);
@@ -315,4 +315,33 @@ fn closing_with_save_exits_once_the_write_lands(cx: &mut TestAppContext) {
     cx.simulate_prompt_answer(SAVE);
     cx.run_until_parked();
     assert_eq!(at_exit.borrow().as_deref(), Some("xa\n"));
+}
+
+#[gpui_kit::test]
+fn two_sides_that_cannot_be_saved_ask_one_time_and_try_again_saves_both(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    for side in [Side::Left, Side::Right] {
+        type_at(cx, &o, side, 0, "x");
+        // A directory where the file was: the write's rename cannot replace it.
+        std::fs::remove_file(files.path(side)).expect("removed");
+        std::fs::create_dir(files.path(side)).expect("a directory");
+    }
+    press(cx, &o, "secondary-q");
+    cx.run_until_parked();
+    let (message, detail) = cx.pending_prompt().expect("a question");
+    assert_eq!(message, CANNOT_SAVE);
+    let lines: Vec<_> = detail.lines().collect();
+    assert_eq!(lines.len(), 2, "{detail}");
+    for (line, side) in lines.iter().zip([Side::Left, Side::Right]) {
+        let start = format!("cannot write {}: ", files.path(side).display());
+        assert!(line.starts_with(&start), "{line}");
+        std::fs::remove_dir(files.path(side)).expect("the directory goes");
+    }
+    cx.simulate_prompt_answer("Try Again");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "one question for the two sides");
+    assert_eq!((files.read(Side::Left), files.read(Side::Right)), ("xa\n".into(), "xb\n".into()));
+    // Try Again goes on to exit, as Save & Exit asked.
+    assert_eq!(o.finished.codes(), [ExitCode::Resolved]);
 }

@@ -8,6 +8,7 @@ use std::process::{Command, ExitStatus};
 use gpui_kit::{App, AppContext as _};
 use merge_config::settings;
 
+use crate::notice::SettingsFailed;
 use crate::strings;
 
 /// The command that opens a file in the default text editor.
@@ -107,16 +108,24 @@ pub fn open_in_editor(path: &Path) -> Result<(), OpenError> {
     launch(path, run)
 }
 
-/// Settings…: open this process's config file off the UI thread. A failure goes to stderr,
-/// and a file that exists but did not open is revealed in the file manager.
+/// Settings…: open this process's config file off the UI thread. The active window shows a
+/// failure, or stderr without one. The file manager shows a file that exists but did not open.
 pub(crate) fn open(cx: &mut App) {
+    let window = cx.active_window();
     let opened = cx.background_spawn(async {
         let path = settings::path().ok_or(OpenError::NoLocation)?;
         open_with(&path, run)
     });
     cx.spawn(async move |cx| {
         if let Err(error) = opened.await {
-            eprintln!("{}: {error}", strings::PROGRAM);
+            let reason = crate::error_text::describe(&error);
+            let failed = SettingsFailed { reason: reason.clone().into() };
+            let shown = window.map(|window| {
+                window.update(cx, |_, window, cx| window.dispatch_action(Box::new(failed), cx))
+            });
+            if !matches!(shown, Some(Ok(()))) {
+                eprintln!("{}: {reason}", strings::PROGRAM);
+            }
             if let Some(path) = error.unopened() {
                 cx.update(|cx| cx.reveal_path(path));
             }

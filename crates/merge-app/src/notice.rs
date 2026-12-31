@@ -1,21 +1,23 @@
-//! What a tool window tells the user about its work. An outcome or a warning goes to the status
-//! line. A failure goes to a card over the lower right corner, after Zed's `MessageNotification`
+//! What a window tells the user about its work. An outcome or a warning of a tool window goes to
+//! the status line. A failure goes to a card over the lower right corner, after Zed's `MessageNotification`
 //! (`crates/workspace/src/notifications.rs`) and `docs/STYLE.md` § Cards.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::{
-    App, ClickEvent, ClipboardItem, Context, Div, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Pixels, Role, SharedString, Stateful,
+    Action, App, ClickEvent, ClipboardItem, Context, Div, FocusHandle, InteractiveElement as _,
+    KeyBinding, ParentElement as _, Pixels, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, actions, deferred,
     div, px,
 };
 
+use crate::diff_window::DIFF_CONTEXT;
 use crate::elevation::{self, Elevation};
 use crate::tool_window::{self, Note};
+use crate::window::WINDOW_CONTEXT;
 use crate::{Finish, alert, button, strings};
 
-/// The text of the failure.
+/// The text of the failure of a tool window.
 pub const FAILURE_ID: &str = "failure";
 /// The button that copies the text of the failure.
 pub const COPY_ID: &str = "failure-copy";
@@ -32,129 +34,255 @@ const TEXT_SHARE: f32 = 0.6;
 
 actions!(triad_notice, [GoToNotification, CloseNotification]);
 
+/// Settings… failed. The window that was active shows the reason.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = triad_notice, no_json)]
+pub(crate) struct SettingsFailed {
+    pub reason: SharedString,
+}
+
 /// Bind F6, which goes to the next part of a window on Windows and Linux, and Escape.
 pub(crate) fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("f6", GoToNotification, Some(tool_window::CONTEXT)),
-        KeyBinding::new("escape", CloseNotification, Some(CONTEXT)),
-    ]);
+    let windows = [tool_window::CONTEXT, WINDOW_CONTEXT, DIFF_CONTEXT];
+    cx.bind_keys(windows.map(|context| KeyBinding::new("f6", GoToNotification, Some(context))));
+    cx.bind_keys([KeyBinding::new("escape", CloseNotification, Some(CONTEXT))]);
+}
+
+/// The work of the user that a card tells about. A window has one card for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work {
+    /// The work of a tool window: a list, a write or an undo.
+    Tool,
+    /// Resolve in the diff window.
+    Resolve,
+    /// Save Copy As.
+    Copy,
+    /// The record of a save in the repository.
+    Record,
+    FileDialog,
+    Settings,
+}
+
+/// The element IDs of the parts of a card.
+#[derive(Debug, Clone, Copy)]
+pub struct CardIds {
+    pub text: &'static str,
+    pub copy: &'static str,
+    pub close: &'static str,
+}
+
+impl Work {
+    #[must_use]
+    pub const fn ids(self) -> CardIds {
+        let (text, copy, close) = match self {
+            Self::Tool => (FAILURE_ID, COPY_ID, CLOSE_ID),
+            Self::Resolve => ("resolve-failed", "resolve-failed-copy", "resolve-failed-close"),
+            Self::Copy => ("copy-failed", "copy-failed-copy", "copy-failed-close"),
+            Self::Record => ("record-failed", "record-failed-copy", "record-failed-close"),
+            Self::FileDialog => ("dialog-failed", "dialog-failed-copy", "dialog-failed-close"),
+            Self::Settings => ("settings-failed", "settings-failed-copy", "settings-failed-close"),
+        };
+        CardIds { text, copy, close }
+    }
+}
+
+struct Failure {
+    work: Work,
+    reason: SharedString,
+}
+
+/// The file dialog of the platform did not show.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot show the file dialog: {0:#}")]
+pub struct FileDialogError(pub anyhow::Error);
+
+impl FileDialogError {
+    /// The error in the language of the run.
+    pub(crate) fn text(&self) -> SharedString {
+        strings::file_dialog_failed(&merge_core::unusual::escaped_owned(format!("{:#}", self.0)))
+    }
+}
+
+/// The failures that a window shows as cards, oldest first.
+pub(crate) struct Cards {
+    failures: Vec<Failure>,
+    /// Takes each failure that the user did not close when the window goes.
+    finish: Finish,
+    focus: FocusHandle,
+    /// Where the focus goes from the last card, if it did not come from another part.
+    home: FocusHandle,
+    /// The part that had the focus before the cards.
+    back: Option<FocusHandle>,
+}
+
+impl Cards {
+    pub(crate) fn new(finish: Finish, home: FocusHandle, cx: &mut App) -> Self {
+        Self { failures: Vec::new(), finish, focus: cx.focus_handle(), home, back: None }
+    }
+
+    /// Show why `work` failed, in place of its last failure.
+    pub(crate) fn fail(&mut self, work: Work, reason: impl Into<SharedString>) {
+        self.clear(work);
+        let reason = reason.into();
+        self.finish.problem_shown(&reason);
+        self.failures.push(Failure { work, reason });
+    }
+
+    /// Remove the card of `work`, which the user closed or starts again.
+    pub(crate) fn clear(&mut self, work: Work) {
+        for read in self.failures.extract_if(.., |failure| failure.work == work) {
+            self.finish.problem_answered(&read.reason);
+        }
+    }
+
+    fn reason(&self, work: Work) -> Option<&SharedString> {
+        self.failures.iter().find(|failure| failure.work == work).map(|failure| &failure.reason)
+    }
+
+    fn go(&mut self, window: &mut Window, cx: &mut App) {
+        if self.failures.is_empty() {
+            return;
+        }
+        if !self.focus.contains_focused(window, cx) {
+            self.back = window.focused(cx);
+        }
+        self.focus.focus(window, cx);
+    }
+
+    /// Close the card of `work`. The focus stays in the cards while there is one.
+    fn close(&mut self, work: Work, window: &mut Window, cx: &mut App) {
+        self.clear(work);
+        if !self.focus.contains_focused(window, cx) {
+            return;
+        }
+        if self.failures.is_empty() {
+            self.back.take().as_ref().unwrap_or(&self.home).focus(window, cx);
+        } else {
+            self.focus.focus(window, cx);
+        }
+    }
 }
 
 /// The last note of a tool window.
 pub(crate) struct Notice {
-    note: Option<Note>,
-    /// Takes a failure that the user did not close when the window goes.
-    finish: Finish,
-    focus: FocusHandle,
-    /// Where the focus goes from a card that closes.
-    home: FocusHandle,
+    /// An outcome or a warning. A failure is in the cards.
+    line: Option<Note>,
+    pub(crate) cards: Cards,
 }
 
 impl Notice {
     pub(crate) fn new(finish: Finish, home: FocusHandle, cx: &mut App) -> Self {
-        Self { note: None, finish, focus: cx.focus_handle(), home }
+        Self { line: None, cards: Cards::new(finish, home, cx) }
     }
 
     /// Show `note` in place of the last one.
     pub(crate) fn set(&mut self, note: impl Into<Option<Note>>) {
-        if let Some(Note::Error(read)) = &self.note {
-            self.finish.problem_answered(read);
-        }
-        self.note = note.into();
-        if let Some(Note::Error(unread)) = &self.note {
-            self.finish.problem_shown(unread);
-        }
+        self.cards.clear(Work::Tool);
+        self.line = match note.into() {
+            Some(Note::Error(reason)) => {
+                self.cards.fail(Work::Tool, reason);
+                None
+            }
+            line => line,
+        };
     }
 
     pub(crate) fn text(&self) -> Option<&str> {
-        self.note.as_ref().map(Note::text)
+        let failure = || self.cards.reason(Work::Tool).map(AsRef::as_ref);
+        self.line.as_ref().map(Note::text).or_else(failure)
     }
 
     /// The note of the status line: an outcome or a warning.
     pub(crate) fn line(&self) -> Option<&Note> {
-        self.note.as_ref().filter(|note| !matches!(note, Note::Error(_)))
-    }
-
-    /// The reason that the card shows.
-    fn failure(&self) -> Option<&SharedString> {
-        match &self.note {
-            Some(Note::Error(reason)) => Some(reason),
-            _ => None,
-        }
+        self.line.as_ref()
     }
 }
 
-/// `frame`, the root of a tool window, under the card of the failure of the `notice` of a view.
+/// `frame` under the cards of the view: the root of a tool window, or the part of another window
+/// above its status bar.
 pub(crate) fn over<V: 'static>(
     frame: Stateful<Div>,
-    notice: fn(&mut V) -> &mut Notice,
-    shown: &Notice,
+    cards: fn(&mut V) -> &mut Cards,
+    shown: &Cards,
     window: &Window,
     cx: &Context<V>,
 ) -> Stateful<Div> {
-    let Some(reason) = shown.failure() else { return frame };
-    let close = move |this: &mut V, window: &mut Window, cx: &mut Context<V>| {
-        let notice = notice(this);
-        notice.set(None);
-        if notice.focus.contains_focused(window, cx) {
-            notice.home.focus(window, cx);
-        }
-        cx.notify();
+    let frame =
+        frame.relative().on_action(cx.listener(move |this, failed: &SettingsFailed, _, cx| {
+            cards(this).fail(Work::Settings, failed.reason.clone());
+            cx.notify();
+        }));
+    let Some(newest) = shown.failures.last().map(|failure| failure.work) else { return frame };
+    let close = move |work| {
+        cx.listener(move |this, _: &CloseNotification, window, cx| {
+            cards(this).close(work, window, cx);
+            cx.notify();
+        })
     };
+    let stack = div()
+        .absolute()
+        .right(MARGIN)
+        .bottom(MARGIN)
+        .w(WIDTH.min(window.viewport_size().width - MARGIN * 2.))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .key_context(CONTEXT)
+        .track_focus(&shown.focus)
+        .on_action(close(newest))
+        .children(shown.failures.iter().map(|failure| {
+            let work = failure.work;
+            let dismiss = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cards(this).close(work, window, cx);
+                cx.notify();
+            });
+            card(failure, dismiss, window, cx).on_action(close(work))
+        }));
+    frame
+        .on_action(cx.listener(move |this, _: &GoToNotification, window, cx| {
+            cards(this).go(window, cx);
+        }))
+        // Over the parts that the window adds to the frame later, such as a footer.
+        .child(deferred(stack))
+}
+
+fn card(
+    Failure { work, reason }: &Failure,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let ids = work.ids();
     let copied = reason.clone();
     let copy = tool_window::icon_button(
-        COPY_ID,
+        ids.copy,
         IconName::Copy,
         (strings::copy_message(), strings::copy_message()),
         false,
         move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string())),
     );
-    let dismiss = tool_window::icon_button(
-        CLOSE_ID,
+    let close = tool_window::icon_button(
+        ids.close,
         IconName::Close,
         (strings::close(), strings::close()),
         false,
-        cx.listener(move |this, _: &ClickEvent, window, cx| close(this, window, cx)),
+        close,
     );
-    let card = card(reason, [copy, dismiss], window, cx)
-        .key_context(CONTEXT)
-        .track_focus(&shown.focus)
-        .on_action(cx.listener(move |this, _: &CloseNotification, window, cx| {
-            close(this, window, cx);
-        }));
-    frame
-        .relative()
-        .on_action(cx.listener(move |this, _: &GoToNotification, window, cx| {
-            notice(this).focus.focus(window, cx);
-        }))
-        // Over the parts that the window adds to the frame later, such as a footer.
-        .child(deferred(card))
-}
-
-fn card(
-    reason: &SharedString,
-    controls: impl IntoIterator<Item = impl IntoElement>,
-    window: &Window,
-    cx: &App,
-) -> Div {
-    let theme = cx.theme();
-    let viewport = window.viewport_size();
     let icon = Icon::new(IconName::CircleX).xsmall().text_color(theme.danger);
     let text = div()
-        .id(FAILURE_ID)
+        .id(ids.text)
         .test_support()
         .role(Role::Alert)
         .aria_label(reason.clone())
         .flex_1()
         .min_w_0()
-        .max_h(viewport.height * TEXT_SHARE)
+        .max_h(window.viewport_size().height * TEXT_SHARE)
         .overflow_y_scroll()
         .child(reason.clone());
+    let controls = div().key_context(button::CONTEXT).flex().flex_none().gap_1();
     elevation::surface(alert::style(div(), theme.foreground), Elevation::Raised, theme)
-        .absolute()
-        .right(MARGIN)
-        .bottom(MARGIN)
-        .w(WIDTH.min(viewport.width - MARGIN * 2.))
+        .font_family(theme.font_family.clone())
         .occlude()
         .flex()
         .items_start()
@@ -162,7 +290,7 @@ fn card(
         .p_3()
         .child(div().flex().flex_none().h(alert::LINE_HEIGHT).items_center().child(icon))
         .child(text)
-        .child(div().key_context(button::CONTEXT).flex().flex_none().gap_1().children(controls))
+        .child(controls.child(copy).child(close))
 }
 
 #[cfg(test)]
@@ -172,7 +300,7 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, Bounds, Entity, Render, TestAppContext, size,
+        AnyWindowHandle, AppContext as _, Bounds, Entity, IntoElement, Render, TestAppContext, size,
     };
 
     use super::*;
@@ -192,7 +320,13 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let root = div().id("root").size_full().key_context(tool_window::CONTEXT);
             let root = root.track_focus(&self.focus);
-            let root = over(root, |this: &mut Self| &mut this.notice, &self.notice, window, cx);
+            let root = over(
+                root,
+                |this: &mut Self| &mut this.notice.cards,
+                &self.notice.cards,
+                window,
+                cx,
+            );
             // A window adds parts, such as a footer, after the card.
             root.children(self.is_covered.then(|| div().absolute().inset_0().occlude()))
         }
@@ -359,5 +493,53 @@ mod tests {
             act(cx, window, |window, cx| window.press(key, cx));
         }
         assert!(!is_shown(cx, window));
+    }
+
+    #[gpui_kit::test]
+    fn each_work_has_its_card_with_the_newest_at_the_bottom(cx: &mut TestAppContext) {
+        let Opened { window, tool, finish, problems } = open(cx, VIEW, REASON);
+        tool.update(cx, |tool, cx| {
+            tool.notice.cards.fail(Work::Copy, "an earlier copy");
+            tool.notice.cards.fail(Work::Copy, "the copy");
+            cx.notify();
+        });
+        let tool_card = bounds(cx, window, FAILURE_ID);
+        let copy_card = bounds(cx, window, Work::Copy.ids().text);
+        // A line of 16 px in a padding of 12 px and a border of 1 px, 8 px apart. The buttons
+        // are 24 px tall.
+        assert_eq!(copy_card.top() - tool_card.top(), px(24. + 24. + 2. + 8.));
+        // Escape closes the newest card first, and the focus stays in the cards.
+        act(cx, window, |window, cx| window.press("f6", cx));
+        act(cx, window, |window, cx| window.press("escape", cx));
+        assert!(act(cx, window, |window, _| window.try_find(Work::Copy.ids().text).is_none()));
+        assert!(is_shown(cx, window));
+        act(cx, window, |window, cx| window.press("escape", cx));
+        assert!(!is_shown(cx, window));
+        cx.update(|cx| finish.call(ExitCode::Resolved, cx));
+        assert_eq!(*problems.borrow(), [""; 0]);
+    }
+
+    #[gpui_kit::test]
+    fn escape_in_a_card_closes_that_card(cx: &mut TestAppContext) {
+        let Opened { window, tool, .. } = open(cx, VIEW, REASON);
+        tool.update(cx, |tool, cx| {
+            tool.notice.cards.fail(Work::Copy, "the copy");
+            cx.notify();
+        });
+        for key in ["f6", "tab", "escape"] {
+            act(cx, window, |window, cx| window.press(key, cx));
+        }
+        assert!(!is_shown(cx, window), "Tab goes to the oldest card first");
+        assert!(act(cx, window, |window, _| window.try_find(Work::Copy.ids().text).is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn a_settings_file_that_does_not_open_gives_the_reason_in_the_window(cx: &mut TestAppContext) {
+        let Opened { window, .. } = open(cx, VIEW, REASON);
+        let failed = SettingsFailed { reason: "no text editor".into() };
+        act(cx, window, |window, cx| window.dispatch_action(Box::new(failed), cx));
+        let id = Work::Settings.ids().text;
+        let label = act(cx, window, |window, _| window.find(id).label().map(str::to_owned));
+        assert_eq!(label.as_deref(), Some("no text editor"));
     }
 }

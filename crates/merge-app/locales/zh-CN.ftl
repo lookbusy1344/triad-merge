@@ -20,6 +20,7 @@ go-to-line-field = 行号
 no-matches = 无匹配
 close = 关闭
 copy-message = 复制消息
+file-dialog-failed = 无法显示文件对话框：{ $error }
 settings-errors = 配置文件有错误：{ $errors }
 
 ## Save, cancel and restore questions
@@ -30,7 +31,6 @@ prompt-keep-editing = 继续编辑
 prompt-discard-detail = 放弃不会写入任何内容，合并在 git 或 jj 中仍未解决。
 prompt-discard = 放弃
 prompt-cannot-write = 无法写入输出
-prompt-cannot-write-copy = 无法写入副本
 prompt-cannot-record = 仓库未记录此次保存
 prompt-no-output = 此窗口没有输出文件。
 prompt-quit = 退出

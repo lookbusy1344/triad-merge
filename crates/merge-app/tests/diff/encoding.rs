@@ -55,7 +55,7 @@ fn a_utf8_side_read_as_windows_1252_refuses_a_save_that_is_not_utf8(cx: &mut Tes
     type_at(cx, &o, Side::Left, 7, "é");
     save(cx, &o);
     assert!(cx.has_pending_prompt(), "an alert says why");
-    cx.simulate_prompt_answer("OK");
+    cx.simulate_prompt_answer("Keep Editing");
     cx.run_until_parked();
     assert_eq!(std::fs::read(files.path(Side::Left)).unwrap(), b"caf\xC3\xA9\n");
     let expected = files.path(Side::Left).display().to_string() + MODIFIED;

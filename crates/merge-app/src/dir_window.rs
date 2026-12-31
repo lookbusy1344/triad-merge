@@ -737,6 +737,12 @@ impl Render for DirWindow {
                 self.selection.scroll(),
             )),
         );
-        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
+        notice::over(
+            frame,
+            |this: &mut Self| &mut this.notice.cards,
+            &self.notice.cards,
+            window,
+            cx,
+        )
     }
 }

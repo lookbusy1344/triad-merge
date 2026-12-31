@@ -404,6 +404,12 @@ impl Render for EvologWindow {
                 .child(div().flex().flex_1().min_h_0().child(versions))
                 .child(files),
         );
-        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
+        notice::over(
+            frame,
+            |this: &mut Self| &mut this.notice.cards,
+            &self.notice.cards,
+            window,
+            cx,
+        )
     }
 }

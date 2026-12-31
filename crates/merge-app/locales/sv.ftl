@@ -19,6 +19,7 @@ go-to-line-field = Radnummer
 no-matches = Inga träffar
 close = Stäng
 copy-message = Kopiera meddelande
+file-dialog-failed = Kan inte visa fildialogen: { $error }
 settings-errors = Inställningsfilen har fel: { $errors }
 
 ## Save, cancel and restore questions
@@ -29,7 +30,6 @@ prompt-keep-editing = Fortsätt redigera
 prompt-discard-detail = Kassera skriver ingenting, och sammanslagningen förblir olöst i git eller jj.
 prompt-discard = Kassera
 prompt-cannot-write = Kan inte skriva utdata
-prompt-cannot-write-copy = Kan inte skriva kopian
 prompt-cannot-record = Förrådet registrerade inte sparandet
 prompt-no-output = Det här fönstret har ingen utdatafil.
 prompt-quit = Avsluta

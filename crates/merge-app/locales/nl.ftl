@@ -19,6 +19,7 @@ go-to-line-field = Regelnummer
 no-matches = Geen overeenkomsten
 close = Sluiten
 copy-message = Melding kopiëren
+file-dialog-failed = Kan het bestandsvenster niet tonen: { $error }
 settings-errors = Het configuratiebestand bevat fouten: { $errors }
 
 ## Save, cancel and restore questions
@@ -29,7 +30,6 @@ prompt-keep-editing = Verder bewerken
 prompt-discard-detail = Verwerpen schrijft niets, en de samenvoeging blijft onopgelost in git of jj.
 prompt-discard = Verwerpen
 prompt-cannot-write = Kan de uitvoer niet schrijven
-prompt-cannot-write-copy = Kan de kopie niet schrijven
 prompt-cannot-record = De repository heeft het opslaan niet vastgelegd
 prompt-no-output = Dit venster heeft geen uitvoerbestand.
 prompt-quit = Stoppen

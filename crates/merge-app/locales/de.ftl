@@ -19,6 +19,7 @@ go-to-line-field = Zeilennummer
 no-matches = Keine Treffer
 close = Schließen
 copy-message = Meldung kopieren
+file-dialog-failed = Der Dateidialog kann nicht angezeigt werden: { $error }
 settings-errors = Die Konfigurationsdatei hat Fehler: { $errors }
 
 ## Save, cancel and restore questions
@@ -29,7 +30,6 @@ prompt-keep-editing = Weiter bearbeiten
 prompt-discard-detail = Verwerfen schreibt nichts, und der Merge bleibt in git oder jj ungelöst.
 prompt-discard = Verwerfen
 prompt-cannot-write = Die Ausgabe kann nicht geschrieben werden
-prompt-cannot-write-copy = Die Kopie kann nicht geschrieben werden
 prompt-cannot-record = Das Repository hat das Speichern nicht aufgezeichnet
 prompt-no-output = Dieses Fenster hat keine Ausgabedatei.
 prompt-quit = Beenden

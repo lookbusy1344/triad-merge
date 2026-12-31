@@ -805,3 +805,15 @@ fn a_dialog_size_the_user_picks_stays(cx: &mut TestAppContext) {
     cx.run_until_parked();
     act(cx, window, |window, _| assert_eq!(window.window_bounds().get_bounds().size, picked));
 }
+
+#[gpui_kit::test]
+fn a_file_picker_that_does_not_show_says_why_under_the_fields(cx: &mut TestAppContext) {
+    let (window, view) = opened(cx);
+    let failed = merge_app::notice::FileDialogError(std::io::Error::other("no portal").into());
+    act(cx, window, |window, cx| {
+        view.update(cx, |view, cx| view.chosen(Slot::Base, Err(failed), window, cx));
+    });
+    let error = crate::common::label(cx, window, merge_app::open_dialog::ERROR_ID);
+    assert_eq!(error, "Cannot show the file dialog: no portal");
+    assert_eq!(cx.read(|cx| view.read(cx).paths(cx)), ["", "", "", ""]);
+}

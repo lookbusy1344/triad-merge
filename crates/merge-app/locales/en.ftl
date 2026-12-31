@@ -24,6 +24,7 @@ go-to-line-field = Line number
 no-matches = No matches
 close = Close
 copy-message = Copy Message
+file-dialog-failed = Cannot show the file dialog: { $error }
 settings-errors = The config file has errors: { $errors }
 
 ## Save, cancel and restore questions
@@ -34,7 +35,6 @@ prompt-keep-editing = Keep Editing
 prompt-discard-detail = Discard writes nothing, and the merge stays unresolved in git or jj.
 prompt-discard = Discard
 prompt-cannot-write = Cannot write the output
-prompt-cannot-write-copy = Cannot write the copy
 prompt-cannot-record = The repository did not record the save
 prompt-no-output = This window has no output file.
 prompt-quit = Quit

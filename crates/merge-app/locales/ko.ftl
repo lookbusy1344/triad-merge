@@ -20,6 +20,7 @@ go-to-line-field = 줄 번호
 no-matches = 일치 항목 없음
 close = 닫기
 copy-message = 메시지 복사
+file-dialog-failed = 파일 대화 상자를 표시할 수 없습니다: { $error }
 settings-errors = 설정 파일에 오류가 있습니다: { $errors }
 
 ## Save, cancel and restore questions
@@ -30,7 +31,6 @@ prompt-keep-editing = 계속 편집
 prompt-discard-detail = 버리면 아무것도 쓰지 않으며, 병합은 git 또는 jj에서 해결되지 않은 상태로 남습니다.
 prompt-discard = 버리기
 prompt-cannot-write = 출력을 쓸 수 없습니다
-prompt-cannot-write-copy = 사본을 쓸 수 없습니다
 prompt-cannot-record = 저장소가 저장을 기록하지 않았습니다
 prompt-no-output = 이 창에는 출력 파일이 없습니다.
 prompt-quit = 종료

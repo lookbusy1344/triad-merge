@@ -107,13 +107,7 @@ Performance work starts only after a measured failure. Error-type cleanup occurs
 
 | Window | Message | Now | Work |
 |---|---|---|---|
-| Diff | Resolve that fails | Banner without a close button | Card |
-| Diff | Two sides that cannot be saved | One prompt for each side | One prompt, with Try Again |
-| Merge | A save that the repository did not record | Muted text in the status bar | Card |
-| Merge | Save Copy As that fails | Prompt | Card |
-| Merge, diff | A file dialog that fails | No message | Card |
 | Merge | A search in the inputs that fails | `No matches` | Error next to the field |
-| All | Settings… that does not open the file | Standard error only | Card |
 | Merge, diff | A file watch that stops, or line origins that cannot be read | Log only | Status bar |
 | Diff | A snapshot or a read of a file that fails | Banner | Status bar |
 | Split, absorb | A file whose panes cannot load | Muted text | Alert text |

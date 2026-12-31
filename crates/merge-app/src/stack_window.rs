@@ -494,6 +494,12 @@ impl Render for StackWindow {
             )),
         )
         .children(self.render_preview(cx));
-        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
+        notice::over(
+            frame,
+            |this: &mut Self| &mut this.notice.cards,
+            &self.notice.cards,
+            window,
+            cx,
+        )
     }
 }

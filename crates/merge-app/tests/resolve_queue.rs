@@ -371,25 +371,6 @@ fn a_save_git_cannot_stage_offers_to_try_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_save_git_cannot_stage_says_so_in_the_status_bar_without_an_alert(cx: &mut TestAppContext) {
-    let fixture = stopped(&["a.txt"]);
-    let _lock = fixture.write(".git/index.lock", b"");
-    let exits = start(cx, &fixture);
-    let (window, _) = the_window(cx);
-    press(cx, window, "secondary-alt-down");
-    press(cx, window, "secondary-1");
-    press(cx, window, "secondary-s");
-    assert!(!cx.has_pending_prompt(), "a record that failed only says so");
-    let note = save_note(cx, window).expect("a note");
-    assert!(
-        note.starts_with("a.txt is written, but the repository did not record the save: "),
-        "{note}"
-    );
-    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("written"), b"left\n");
-    assert_eq!(exits.borrow().as_slice(), []);
-}
-
-#[gpui_kit::test]
 fn a_save_after_git_add_elsewhere_says_the_index_is_left_alone(cx: &mut TestAppContext) {
     let fixture = stopped(&["a.txt"]);
     let exits = start(cx, &fixture);
@@ -457,6 +438,32 @@ fn save_unrecorded(
     assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("written"), b"left\n");
     assert_eq!(exits.borrow().as_slice(), []);
     (exits, lock)
+}
+
+#[gpui_kit::test]
+fn save_that_the_repository_does_not_record_shows_a_card(cx: &mut TestAppContext) {
+    let fixture = stopped(&["a.txt"]);
+    let lock = fixture.write(".git/index.lock", b"").into_std_path_buf();
+    let exits = start(cx, &fixture);
+    let (window, _) = the_window(cx);
+    press(cx, window, "secondary-alt-down");
+    press(cx, window, "secondary-1");
+    press(cx, window, "secondary-s");
+    assert!(!cx.has_pending_prompt(), "Save goes on with the merge");
+    assert_eq!(save_note(cx, window), None);
+    let id = merge_app::notice::Work::Record.ids().text;
+    let reason = crate::common::label(cx, window, id);
+    assert!(
+        reason.starts_with("a.txt is written, but the repository did not record the save: "),
+        "{reason}"
+    );
+    assert_eq!(std::fs::read(fixture.root().join("a.txt")).expect("written"), b"left\n");
+    assert_eq!(exits.borrow().as_slice(), []);
+    // The next save starts the same work again.
+    std::fs::remove_file(lock).expect("the lock is removed");
+    press(cx, window, "secondary-s");
+    assert!(!crate::common::shows(cx, window, id));
+    assert_eq!(save_note(cx, window).as_deref(), Some("Saved, resolved"));
 }
 
 #[gpui_kit::test]

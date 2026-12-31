@@ -9,6 +9,7 @@ use merge_session::jj_native::CommitEffect;
 use merge_session::session::{CannotSave, SaveJob, Saved};
 
 use crate::closing::{WriteTask, Writing, Written, problem_of};
+use crate::notice::{FileDialogError, Work};
 use crate::recovery::Journaled as _;
 use crate::strings::prompt;
 use crate::{ExitCode, Save, SaveAndExit, SaveCopyAs, ignore_closed_view, strings};
@@ -112,7 +113,8 @@ impl MergeWindow {
                 let error = error.error();
                 tracing::warn!(%error, "the repository did not record the save");
                 // The text says the output is written and why the record failed.
-                self.save_note = Some(crate::error_text::describe(error).into());
+                self.save_note = None;
+                self.cards.fail(Work::Record, crate::error_text::describe(error));
                 cx.notify();
             }
             Next::Refused { error } => {
@@ -183,26 +185,45 @@ impl MergeWindow {
             .map_or_else(PathBuf::new, Path::to_path_buf);
         let picked = cx.prompt_for_new_path(&start, None);
         cx.spawn_in(window, async move |this, cx| {
-            // A cancelled or failed picker writes nothing.
-            let Ok(Ok(Some(path))) = picked.await else {
+            // The platform dropped the dialog without an answer: the window is gone.
+            let Ok(picked) = picked.await else {
                 return;
             };
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                this.save_copy(&path, window, cx);
+                this.copy_picked(picked.map_err(FileDialogError), window, cx);
             }));
         })
         .detach();
     }
 
+    /// Write a copy to the path that the file dialog gave. A cancel writes nothing.
+    pub fn copy_picked(
+        &mut self,
+        picked: Result<Option<PathBuf>, FileDialogError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cards.clear(Work::FileDialog);
+        match picked {
+            Ok(Some(path)) => self.save_copy(&path, window, cx),
+            Ok(None) => {}
+            Err(error) => {
+                self.cards.fail(Work::FileDialog, error.text());
+            }
+        }
+        cx.notify();
+    }
+
     /// Write the output to `path` as Save & Exit would, unresolved conflicts as markers,
     /// without a confirmation (`docs/DESIGN.md` §E6), off the UI thread. The window stays open;
-    /// OUTPUT, the exit code and the journal are unchanged. A failure shows an alert.
+    /// OUTPUT, the exit code and the journal are unchanged. A card shows a failure.
     pub fn save_copy(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.send_edits(window, cx);
         // A path picked as the session ended comes too late.
         let Ok((pending, unresolved)) = self.session.copy() else {
             return;
         };
+        self.cards.clear(Work::Copy);
         let path = path.to_owned();
         let before = self.copying.take();
         let writing = self.finish.begin_write();
@@ -213,8 +234,8 @@ impl MergeWindow {
             let written = cx
                 .background_spawn(async move { writing.run(|| pending.write(&path), problem_of) })
                 .await;
-            ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                written.show(|written| this.copy_written(written, unresolved, window, cx));
+            ignore_closed_view(this.update(cx, |this, cx| {
+                written.show(|written| this.copy_written(written, unresolved, cx));
             }));
         });
         self.copying = Some(WriteTask::new(task, cx));
@@ -224,7 +245,6 @@ impl MergeWindow {
         &mut self,
         written: Result<ExitCode, SaveError>,
         unresolved: usize,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match written {
@@ -234,15 +254,10 @@ impl MergeWindow {
                 } else {
                     strings::copy_saved(unresolved).into()
                 });
-                cx.notify();
             }
-            Err(error) => alert(
-                &prompt::cannot_write_copy(),
-                &crate::error_text::describe(&error),
-                window,
-                cx,
-            ),
+            Err(error) => self.cards.fail(Work::Copy, crate::error_text::describe(&error)),
         }
+        cx.notify();
     }
 
     /// Finish with `code` once the copies being written have landed.
@@ -274,6 +289,7 @@ impl MergeWindow {
         if self.save_task.is_some() {
             return;
         }
+        self.cards.clear(Work::Record);
         self.journal.cancel();
         let job = match self.session.start_save(after) {
             Ok(job) => job,

@@ -25,6 +25,7 @@ use merge_view::status::FileNames;
 use crate::decorations::{self, Fit};
 use crate::diff_window::{self, DiffFile, DiffLookup, Origin};
 use crate::load_error::LoadError;
+use crate::notice::FileDialogError;
 use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, Finish, alert, form, ignore_closed_view, strings, toolbar};
 
@@ -266,6 +267,9 @@ pub fn open(
     })
 }
 
+/// The answer of the file picker of the platform: none when the user cancelled it.
+type Picked = Result<Option<PathBuf>, FileDialogError>;
+
 impl OpenDialog {
     fn new(
         settings: WindowSettings,
@@ -404,9 +408,9 @@ impl OpenDialog {
 
     /// Fill `slot` from the platform's file picker. A cancelled picker leaves it as it was.
     fn choose(&mut self, slot: Slot, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen: Pin<Box<dyn Future<Output = Option<PathBuf>>>> = if slot == Slot::Output {
+        let chosen: Pin<Box<dyn Future<Output = Picked>>> = if slot == Slot::Output {
             let picked = cx.prompt_for_new_path(&self.start_directory(cx), None);
-            Box::pin(async move { picked.await.ok()?.ok()? })
+            Box::pin(async move { picked.await.unwrap_or(Ok(None)).map_err(FileDialogError) })
         } else {
             let picked = cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -414,20 +418,40 @@ impl OpenDialog {
                 multiple: false,
                 prompt: None,
             });
-            Box::pin(async move { picked.await.ok()?.ok()??.into_iter().next() })
+            Box::pin(async move {
+                let paths = picked.await.unwrap_or(Ok(None)).map_err(FileDialogError)?;
+                Ok(paths.and_then(|paths| paths.into_iter().next()))
+            })
         };
-        let field = self.fields[slot.index()].clone();
-        cx.spawn_in(window, async move |_, cx| {
-            let Some(path) = chosen.await else {
-                return;
-            };
-            let text = path.display().to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
             // The dialog may have closed while the picker was open.
-            ignore_closed_view(cx.update(|window, cx| {
-                field.update(cx, |state, cx| state.set_value(text, window, cx));
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                this.chosen(slot, chosen, window, cx);
             }));
         })
         .detach();
+    }
+
+    /// Take what the file picker gave for `slot`. The error line shows why a picker failed.
+    pub fn chosen(
+        &mut self,
+        slot: Slot,
+        chosen: Result<Option<PathBuf>, FileDialogError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match chosen {
+            Ok(Some(path)) => {
+                let text = path.display().to_string();
+                self.fields[slot.index()].update(cx, |state, cx| state.set_value(text, window, cx));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.error = Some(error.text());
+                cx.notify();
+            }
+        }
     }
 
     /// Where the output picker starts: base's directory, or the working directory.

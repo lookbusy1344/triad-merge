@@ -180,6 +180,12 @@ impl Render for WholeWindow {
                         .children(self.render_versions(cx)),
                 ),
         );
-        notice::over(frame, |this: &mut Self| &mut this.notice, &self.notice, window, cx)
+        notice::over(
+            frame,
+            |this: &mut Self| &mut this.notice.cards,
+            &self.notice.cards,
+            window,
+            cx,
+        )
     }
 }

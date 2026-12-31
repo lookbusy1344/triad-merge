@@ -20,6 +20,7 @@ go-to-line-field = 行番号
 no-matches = 一致なし
 close = 閉じる
 copy-message = メッセージをコピー
+file-dialog-failed = ファイルダイアログを表示できません: { $error }
 settings-errors = 設定ファイルにエラーがあります: { $errors }
 
 ## Save, cancel and restore questions
@@ -30,7 +31,6 @@ prompt-keep-editing = 編集を続ける
 prompt-discard-detail = 破棄すると何も書き込まれず、マージは git または jj で未解決のままです。
 prompt-discard = 破棄
 prompt-cannot-write = 出力を書き込めません
-prompt-cannot-write-copy = コピーを書き込めません
 prompt-cannot-record = リポジトリが保存を記録しませんでした
 prompt-no-output = このウィンドウには出力ファイルがありません。
 prompt-quit = 終了

@@ -70,6 +70,7 @@ use crate::error_text::describe;
 use crate::file_watch::Watch;
 use crate::lookalike_frames::{self, EditorFrames};
 use crate::move_pill::{MOVE_PILL_INSET, move_pill};
+use crate::notice::{self, Cards, Work};
 use crate::origin_column::{
     Annotated, Described, HeadingText, OriginCell, OriginColumn, RevisionChip, Visibility,
 };
@@ -85,7 +86,7 @@ use crate::tones::{Palette, Tones};
 use crate::toolbar::{self, DIFF_GROUPS, Labels};
 use crate::unified_pane::{UnifiedLook, UnifiedPane};
 use crate::window::{
-    HeadingLook, INTRALINE_ALPHA, Opening, SCROLL_EPSILON, SOFT_WRAP_MAX_LINES, Syntax,
+    GO_AHEAD, HeadingLook, INTRALINE_ALPHA, Opening, SCROLL_EPSILON, SOFT_WRAP_MAX_LINES, Syntax,
     heading_height, pane_heading,
 };
 use crate::wrap::Wrap;
@@ -100,8 +101,8 @@ use merge_view::lookalikes;
 use resolving::Resolving;
 pub(crate) use resolving::held_markers;
 pub use resolving::{
-    ConflictHelp, ConflictMerge, MergeSource, Pairing, RESOLVE_FAILED_ID, RESOLVE_ID, Resolver,
-    SHOW_MERGE_ID, markers_banner_id,
+    ConflictHelp, ConflictMerge, MergeSource, Pairing, RESOLVE_ID, Resolver, SHOW_MERGE_ID,
+    markers_banner_id,
 };
 
 /// How long edits must pause before the regions are recomputed (spec §4.6).
@@ -618,6 +619,7 @@ pub struct DiffWindow {
     resolving: Resolving,
     /// Why jj did not snapshot the last save, until a save it snapshots.
     snapshot_failed: Option<SharedString>,
+    cards: Cards,
     /// The config file's bad lines, which the settings banner shows.
     settings_errors: Option<SharedString>,
     /// Each pane's scroll top after the last sync, left then right.
@@ -837,6 +839,21 @@ pub(crate) fn window_title(title: Option<&str>) -> SharedString {
     })
 }
 
+/// The cards of a new window: why the merge window that it stands in for did not open.
+fn resolve_cards(
+    settings: &DiffSettings,
+    panes: &[Pane; 2],
+    finish: &Finish,
+    cx: &mut App,
+) -> Cards {
+    let home = panes[index(Side::Left)].editor.focus_handle(cx);
+    let mut cards = Cards::new(finish.clone(), home, cx);
+    if let Some(reason) = settings.failed.clone() {
+        cards.fail(Work::Resolve, reason);
+    }
+    cards
+}
+
 impl DiffWindow {
     /// Whether a side has an edit that is not saved.
     pub(crate) fn any_modified(&self) -> bool {
@@ -940,6 +957,7 @@ impl DiffWindow {
             this.menu_bar.forget();
             cx.notify();
         }));
+        let cards = resolve_cards(settings, &panes, &finish, cx);
         let comparison = strings::diff_comparison(&settings.options);
         let watch = settings.watch.then(|| watch_panes(&panes, settings, window, cx));
         let origin_column =
@@ -973,6 +991,7 @@ impl DiffWindow {
             resolving,
             window_title: window_title(settings.title.as_deref()),
             snapshot_failed: None,
+            cards,
             settings_errors: None,
             synced: [Pixels::ZERO; 2],
             targets: [ScrollTarget::default(); 2],
@@ -1448,6 +1467,9 @@ impl DiffWindow {
                 if this.session.install(diffed) {
                     this.install_origins(carried);
                     this.resolving.install(markers);
+                    if !markers[index(Side::Right)] {
+                        this.cards.clear(Work::Resolve);
+                    }
                     this.refresh(bands, cx);
                     if this.layout == DiffLayout::Unified {
                         this.show_unified(window, cx);
@@ -2255,7 +2277,7 @@ impl DiffWindow {
                 })
                 .await;
             ignore_closed_view(this.update_in(cx, |this, window, cx| {
-                saved.show(|saved| this.saved(saved, window, cx));
+                saved.show(|saved| this.saved(saved, after, window, cx));
             }));
         });
         self.saving = Some(WriteTask::new(task, cx));
@@ -2275,43 +2297,68 @@ impl DiffWindow {
         }
     }
 
-    /// Take the results of a save's writes: an alert for each side that failed, or the
+    /// Take the results of a save's writes: one question for the sides that failed, or the
     /// question of a change on disk where the file changed. The side keeps its marker, as
     /// does a side edited while its write ran. The window exits when an exit
     /// was asked for and this save leaves nothing unsaved ([`SaveReport::exit`]).
-    fn saved(&mut self, saved: DiffSaved, window: &mut Window, cx: &mut Context<Self>) {
+    fn saved(
+        &mut self,
+        saved: DiffSaved,
+        after: AfterSave,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let SaveReport { failed, snapshot, exit } = self.session.saved(saved);
         self.snapshotted(snapshot);
         for side in SIDES {
             self.refresh_title(side);
         }
+        let mut reasons = Vec::new();
         for (side, error) in &failed {
             if matches!(error, SessionError::ChangedOnDisk { .. }) {
                 // The save can come before the watcher tells of the change, or without it.
                 self.disk_changed(*side, window, cx);
-                continue;
+            } else {
+                reasons.push(describe(error));
             }
-            let detail = crate::error_text::describe(error);
-            let answer = window.prompt(
-                PromptLevel::Critical,
-                &prompt::cannot_save(),
-                Some(&detail),
-                &[prompt::ok_button()],
-                cx,
-            );
-            let finish = self.finish.clone();
-            finish.problem_shown(&detail);
-            cx.spawn(async move |_, _| {
-                // The alert's one button only closes it.
-                let _ = answer.await;
-                finish.problem_answered(&detail);
-            })
-            .detach();
+        }
+        if !reasons.is_empty() {
+            self.ask_save_again(&reasons.join("\n"), after, window, cx);
         }
         cx.notify();
         if exit {
             self.finish_run(cx);
         }
+    }
+
+    /// Say why a save failed, and offer to save again, going on as `after` says.
+    fn ask_save_again(
+        &self,
+        reason: &str,
+        after: AfterSave,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = window.prompt(
+            PromptLevel::Critical,
+            &prompt::cannot_save(),
+            Some(reason),
+            &[prompt::try_again(), prompt::keep_editing()].map(prompt::button),
+            cx,
+        );
+        let finish = self.finish.clone();
+        finish.problem_shown(reason);
+        let reason = reason.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            finish.problem_answered(&reason);
+            if answer == Ok(GO_AHEAD) {
+                ignore_closed_view(
+                    this.update_in(cx, |this, window, cx| this.save(after, window, cx)),
+                );
+            }
+        })
+        .detach();
     }
 
     /// Finish with 0 once the saves running have landed: a save asked for before the close
@@ -3393,6 +3440,13 @@ impl Render for DiffWindow {
         let ui_font = theme.font_family.clone();
         let status = status_bar::bar(STATUS_ID, self.status.clone(), theme)
             .child(status_bar::item(STATUS_TEXT_ID, self.status.clone()));
+        let content = v_flex().id("diff-content").flex_1().min_h_0().w_full();
+        let content = content.child(match &self.unified {
+            Some(pane) => self.render_unified(pane, cx).into_any_element(),
+            None => self.render_panes(window, cx).into_any_element(),
+        });
+        let content =
+            notice::over(content, |this: &mut Self| &mut this.cards, &self.cards, window, cx);
         Self::on_go_actions(self.on_view_actions(v_flex(), cx), cx)
             .size_full()
             .child(self.fit.probe(Pixels::ZERO))
@@ -3442,10 +3496,7 @@ impl Render for DiffWindow {
                 let text = self.pane(side).read_failed.clone()?;
                 Some(alert::warning_banner(read_failed_banner_id(side), text, cx))
             }))
-            .child(match &self.unified {
-                Some(pane) => self.render_unified(pane, cx).into_any_element(),
-                None => self.render_panes(window, cx).into_any_element(),
-            })
+            .child(content)
             .child(status)
             .into_any_element()
     }

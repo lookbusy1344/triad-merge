@@ -24,10 +24,10 @@ use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, Theme, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, DispatchPhase, Div,
-    ElementId, Entity, FocusHandle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, PromptLevel, Render, Rgba, Role, SharedString, Size, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
+    ElementId, Entity, FocusHandle, Focusable as _, FontWeight, HighlightStyle, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, PromptLevel, Render, Rgba, Role, SharedString, Size,
+    Stateful, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, Task,
     TestSupportExt as _, Toggled, Window, WindowOptions, canvas, div, point,
     prelude::FluentBuilder as _, px, uniform_list,
 };
@@ -96,6 +96,7 @@ use crate::input_select::{
 use crate::lookalike_frames::{self, EditorFrames};
 use crate::measure::{self, Measure, Measurement, Mode};
 use crate::move_pill::{MOVE_PILL_INSET, label_pill, move_pill};
+use crate::notice::{self, Cards};
 use crate::origin_column::{
     ColumnSize, CopyTitle, HeadingText, OriginColumn, RevisionChip, RowOrigin, Stem, Visibility,
     origin_chip, origin_run,
@@ -901,6 +902,7 @@ pub struct MergeWindow {
     cancelled: Cancelled,
     /// What the last Save or Save Copy As wrote, until the merge next changes.
     save_note: Option<SharedString>,
+    cards: Cards,
     /// The latest copy being written. Each copy waits for the one before, and the window
     /// exits only once the last has landed.
     copying: Option<WriteTask>,
@@ -1133,6 +1135,7 @@ impl MergeWindow {
             colouring.language().map_or_default(|language| Self::input_syntax(language, &doc));
         let go_to_line = go_to_line::Field::new(window, cx);
         let input_focus = cx.focus_handle();
+        let cards = Cards::new(finish.clone(), result.read(cx).focus_handle(cx), cx);
         let subscriptions = Self::subscribe(&result, go_to_line.input(), &input_focus, window, cx);
         if let Some(lookup) = settings.origins.clone() {
             Self::load_origins(lookup, &doc, window, cx);
@@ -1214,6 +1217,7 @@ impl MergeWindow {
             inherited,
             cancelled,
             save_note: None,
+            cards,
             copying: None,
             save_task: None,
             go_to_line,
@@ -4289,6 +4293,10 @@ impl Render for MergeWindow {
                 .child(result_heading)
                 .child(self.render_result(cx)),
         };
+        let content = div().id("merge-content").flex().flex_1().min_h_0().w_full();
+        let content = content.children(sidebar).child(body);
+        let content =
+            notice::over(content, |this: &mut Self| &mut this.cards, &self.cards, window, cx);
         // A read-only merge binds no command that changes it, so macOS greys their items.
         v_flex()
             .when(!self.session.is_read_only(), |root| {
@@ -4344,7 +4352,7 @@ impl Render for MergeWindow {
             .children(
                 self.output_banner().map(|text| alert::warning_banner(OUTPUT_BANNER_ID, text, cx)),
             )
-            .child(div().flex().flex_1().min_h_0().w_full().children(sidebar).child(body))
+            .child(content)
             .child(status)
     }
 }

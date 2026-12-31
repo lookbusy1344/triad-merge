@@ -839,7 +839,13 @@ impl Host {
             this.update(cx, |this, cx| close(this, window, cx)).unwrap_or(true)
         })
         .child(tool_window::body().child(parts.changes));
-        notice::over(frame, |this: &mut T| &mut this.host_mut().notice, &self.notice, window, cx)
+        notice::over(
+            frame,
+            |this: &mut T| &mut this.host_mut().notice.cards,
+            &self.notice.cards,
+            window,
+            cx,
+        )
     }
 }
 

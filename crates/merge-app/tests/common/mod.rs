@@ -609,3 +609,11 @@ pub fn stacked() -> (Fixture, Committed, Committed) {
     fixture.check_out_to_disk();
     (fixture, merge, child)
 }
+
+/// Whether `window` shows the element `id`.
+pub fn shows(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) -> bool {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+}
