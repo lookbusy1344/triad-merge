@@ -457,12 +457,11 @@ impl Tree {
             }),
             Sink::Commit(commits) => commits.write(kept.into_iter().chain(gone)),
             Sink::Index { index, files } => {
-                if let Some(files) = files {
-                    for Entry { path, target } in &self.entries {
-                        check_file(path, target, files.get(path))?;
-                    }
-                }
+                // The save takes the picks in its turn, so the check sees each write before it.
                 index.save(gone.into_iter().chain(kept).map(|(entry, chosen)| {
+                    if let Some(files) = files {
+                        check_file(&entry.path, &entry.target, files.get(&entry.path))?;
+                    }
                     Ok((entry.git_path()?.to_owned(), entry.target.pick(chosen)?))
                 }))
             }

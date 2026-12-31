@@ -778,9 +778,10 @@ impl IndexSave {
         Ok(IndexHold { _lock: lock, _turn: turn })
     }
 
-    /// Make the index hold `picks`, all in one write. An entry already as picked is not
-    /// touched, and a path without a pick neither. git compares a changed entry with the file
-    /// on disk afresh, since the entry carries no stat of it.
+    /// Make the index hold `picks`, all in one write. The iterator runs in the turn of the write
+    /// queue and under the lock of the index, so it can check the files on disk. An entry
+    /// already as picked is not touched, and a path without a pick neither. git compares a
+    /// changed entry with the file on disk afresh, since the entry carries no stat of it.
     ///
     /// # Errors
     ///

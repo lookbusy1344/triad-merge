@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use camino::Utf8Path;
+use merge_session::edit_tree::TreeError;
 use merge_session::git_select::{self, Action};
 use merge_session::invocation::Select;
 use merge_session::jj_native;
@@ -70,6 +71,24 @@ fn a_selection_waits_for_its_turn() {
         let selection = git_select::open(root, &select, &mut discovery.find([root]));
         selection.expect("opens").tree.write(&BTreeMap::new()).expect("staged");
     });
+}
+
+/// The host edits the file while the stage waits, and does not change the index.
+#[test]
+fn a_stage_sees_what_the_host_wrote_before_its_turn() {
+    let fixture = edited();
+    let root = fixture.root().to_owned();
+    let queue = Turns::new(move || state(&root));
+    let discovery = Discovery::default().with_write_queue(Some(Arc::clone(&queue) as _));
+    let root = fixture.root().as_std_path();
+    let select = Select { action: Action::Stage, paths: Vec::new() };
+    let selection = git_select::open(root, &select, &mut discovery.find([root])).expect("opens");
+    let file = root.join(FILE);
+    queue.write_first(move || std::fs::write(file, b"of the host\n").expect("the host writes"));
+    let before = state(fixture.root());
+    let error = selection.tree.write(&BTreeMap::new()).expect_err("refused");
+    assert!(matches!(&error, TreeError::FileChanged(path) if path.as_os_str() == FILE), "{error}");
+    assert_eq!(state(fixture.root()), before);
 }
 
 #[test]
