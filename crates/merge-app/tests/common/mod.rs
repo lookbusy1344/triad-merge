@@ -77,6 +77,23 @@ pub fn press_and_wait(cx: &mut TestAppContext, window: AnyWindowHandle, key: &st
     cx.run_until_parked();
 }
 
+/// Press and release `key`, then wait. A button with the focus takes its click on the release.
+pub fn type_key(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    act(cx, window, |window, cx| gpui_kit::test::TestWindowExt::press(window, key, cx));
+    cx.run_until_parked();
+}
+
+/// Move the focus with Tab until it is on the element `id`.
+pub fn tab_to(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
+    const MOST_STOPS: usize = 20;
+    let id = id.into();
+    let reached = (0..MOST_STOPS).any(|_| {
+        type_key(cx, window, "tab");
+        act(cx, window, |window, _| window.find(id.clone()).focused()) == Some(true)
+    });
+    assert!(reached, "Tab reaches {id:?}");
+}
+
 pub fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
     act(cx, window, |window, cx| window.click(id, cx));
 }

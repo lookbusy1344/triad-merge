@@ -5,7 +5,7 @@
 //! that ↑ and ↓ move and Enter opens.
 
 use crate::id_chip::{Named, ShortId, chip_id, copyable, id_chip};
-use crate::strings;
+use crate::{button, strings};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ObservedElement, Scrollbar, ScrollbarMode};
 use gpui_kit::component::list::ListItem;
@@ -73,12 +73,15 @@ pub const COUNT_ID: &str = "row-count";
 static TABULAR_FIGURES: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_owned(), 1)])));
 
+/// Enter opens the selected row, except on a button of a row ([`crate::button::CONTEXT`]).
+const ENTER_CONTEXT: &str = "TriadPickList && !TriadButtons";
+
 /// Bind a focused list's keys: ↓ and ↑ move the selection, Enter opens it, Escape leaves.
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("down", SelectNext, Some(CONTEXT)),
         KeyBinding::new("up", SelectPrevious, Some(CONTEXT)),
-        KeyBinding::new("enter", Activate, Some(CONTEXT)),
+        KeyBinding::new("enter", Activate, Some(ENTER_CONTEXT)),
         KeyBinding::new("escape", Leave, Some(CONTEXT)),
     ]);
 }
@@ -588,6 +591,9 @@ pub(crate) fn row_with(
         _ => (None, content.lead.as_slice(), 0),
     };
     let end = trail(content, state, theme);
+    let button = button.map(|button| {
+        div().key_context(button::CONTEXT).flex_none().child(button).into_any_element()
+    });
     let (height, before, after) =
         if field.is_some() { (FIELD_ROW_HEIGHT, button, end) } else { (ROW_HEIGHT, end, button) };
     let main = field.map_or_else(

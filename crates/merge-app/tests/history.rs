@@ -11,7 +11,7 @@ mod jj_repo {
     };
     use crate::common::{
         act, bounds, click_and_wait as click, is_selected, label, only_window,
-        press_and_wait as press, viewport_width, windows,
+        press_and_wait as press, tab_to, type_key, viewport_width, windows,
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
@@ -509,6 +509,21 @@ mod jj_repo {
         let (_, view) = &only_window::<DiffWindow>(cx);
         let title = format!("@ at operation {}", &first[..SHORT]);
         assert_eq!(side(cx, view, Side::Right), ("1\n".to_owned(), title));
+    }
+
+    /// Enter on the button of a row is a click on it, and does not open the selected row.
+    #[gpui_kit::test]
+    fn the_enter_key_on_a_compare_button_compares_its_version(cx: &mut TestAppContext) {
+        let (fixture, [first, _]) = edited();
+        let started = start(cx, &fixture, None);
+        press(cx, started.window, "down");
+        tab_to(cx, started.window, compare_id(1));
+        type_key(cx, started.window, "enter");
+        let (_, view) = &only_window::<DiffWindow>(cx);
+        let title = format!("@ at operation {}", &first[..SHORT]);
+        assert_eq!(side(cx, view, Side::Left), ("1\n".to_owned(), title));
+        assert_eq!(side(cx, view, Side::Right).0, "2\n");
+        assert!(is_selected(cx, started.window, version_id(1)));
     }
 
     #[gpui_kit::test]

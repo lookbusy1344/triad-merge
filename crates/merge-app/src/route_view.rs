@@ -84,7 +84,9 @@ pub const COMMITS_COUNT_ID: &str = "route-commits-count";
 const COLUMN_WIDTH: Pixels = px(320.);
 
 const ENTER: &str = "enter";
-const CHANGES_LIST_CONTEXT: &str = "TriadRoutedChanges > TriadPickList";
+/// Enter on a button ([`crate::button::CONTEXT`]) clicks the button.
+const CHANGES_ENTER_CONTEXT: &str = "TriadRoutedChanges && !TriadButtons";
+const CHANGES_LIST_CONTEXT: &str = "(TriadRoutedChanges > TriadPickList) && !TriadButtons";
 const CHANGES_PANE_CONTEXT: &str = "TriadRoutedChanges > Input";
 
 /// Bind the keys that route the current change: 1 to 9 send it to that target, 0 keeps it.
@@ -114,7 +116,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("shift-9", SendFileTo9, context),
         // Enter takes the host's default action, also from the file list and the panes,
         // whose own contexts bind Enter.
-        KeyBinding::new(ENTER, WriteChoices, context),
+        KeyBinding::new(ENTER, WriteChoices, Some(CHANGES_ENTER_CONTEXT)),
         KeyBinding::new(ENTER, WriteChoices, Some(CHANGES_LIST_CONTEXT)),
         KeyBinding::new(ENTER, WriteChoices, Some(CHANGES_PANE_CONTEXT)),
     ]);

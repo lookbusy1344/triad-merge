@@ -7,14 +7,18 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _};
 use gpui_kit::{
-    App, Div, ElementId, Hsla, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
-    div, px,
+    App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, div, px,
 };
 
 use crate::id_chip;
 
 /// Zed's `ButtonSize::Default`.
 pub(crate) const HEIGHT: Pixels = px(22.);
+
+/// The key context round a button that is inside a view that binds Enter. The binding excludes
+/// it, so Enter on the button clicks the button.
+pub(crate) const CONTEXT: &str = "TriadButtons";
 
 /// How far a resting edge goes from the background to `border`. Zed's outlined edge,
 /// `border.variant`, sits a third of the way from the button's fill to `border` in its One
@@ -97,7 +101,14 @@ pub(crate) fn segments(segments: impl IntoIterator<Item = impl IntoElement>) -> 
     let segments = segments
         .into_iter()
         .map(|segment| div().flex_none().mr(-SHARED_EDGE).mb(-SHARED_EDGE).child(segment));
-    div().flex().flex_wrap().min_w_0().pr(SHARED_EDGE).pb(SHARED_EDGE).children(segments)
+    div()
+        .key_context(CONTEXT)
+        .flex()
+        .flex_wrap()
+        .min_w_0()
+        .pr(SHARED_EDGE)
+        .pb(SHARED_EDGE)
+        .children(segments)
 }
 
 /// The default action's fill.

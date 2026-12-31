@@ -38,8 +38,8 @@ mod jj_repo {
     };
     use crate::common::{
         act, bounds, click_and_wait as click, click_bar_foot, is_enabled, is_selected, is_toggled,
-        label, only_window, press_and_wait as press, right_click, shown, type_text, viewport_width,
-        windows,
+        label, only_window, press_and_wait as press, right_click, shown, type_key, type_text,
+        viewport_width, windows,
     };
 
     const SHORT: usize = 8;
@@ -1980,6 +1980,29 @@ mod jj_repo {
         press(cx, window, "shift-tab");
         press(cx, window, "enter");
         assert_eq!(windows::<DiffWindow>(cx).len(), 1);
+    }
+
+    /// Enter on a button that takes a value is a click on it, and does not converge.
+    #[gpui_kit::test]
+    fn the_enter_key_on_a_take_button_takes_its_value(cx: &mut TestAppContext) {
+        const MOST_STOPS: usize = 20;
+        let Copies { fixture, .. } = undescribed();
+        let started = start(cx, &fixture);
+        let window = started.window;
+        let operations = fixture.operation_ids().len();
+        let reached = (0..MOST_STOPS).any(|_| {
+            act(cx, window, |window, cx| {
+                window.focus_next(cx);
+                window.render_frame(cx);
+                window.find(take_id(1, Description)).focused() == Some(true)
+            })
+        });
+        assert!(reached, "the button takes the focus");
+        assert_eq!(dots(cx, &started, Description), [true, false]);
+        type_key(cx, window, "enter");
+        assert_eq!(dots(cx, &started, Description), [false, true]);
+        assert_eq!(fixture.operation_ids().len(), operations, "nothing is written");
+        assert_eq!(started.finished.codes(), []);
     }
 
     #[gpui_kit::test]

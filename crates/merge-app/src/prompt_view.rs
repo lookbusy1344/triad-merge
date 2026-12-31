@@ -1,6 +1,6 @@
 //! The prompts of Linux, which has no platform dialog. GPUI's fallback cuts off long details
-//! and ignores the theme and the keyboard. Enter takes the first button, as a native alert
-//! does. Escape takes the button that keeps the user's work, and no other: `Start Over` throws
+//! and ignores the theme and the keyboard. Enter takes the button with the focus, or else the
+//! first one, as a native alert does. Escape takes the button that keeps the user's work, and no other: `Start Over` throws
 //! a recovery journal away.
 
 use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
@@ -72,7 +72,11 @@ struct PromptView {
 }
 
 impl PromptView {
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A button with the focus claims Enter, and takes its click when the key goes up.
+        if window.default_prevented() {
+            return;
+        }
         if let Some(index) = answer(&event.keystroke.key, &self.buttons) {
             cx.emit(PromptResponse(index));
             cx.stop_propagation();
@@ -138,7 +142,8 @@ fn card(theme: &Theme) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AbsoluteLength, DefiniteLength};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AbsoluteLength, DefiniteLength, TestAppContext};
 
     use crate::strings::prompt;
 
@@ -217,5 +222,50 @@ mod tests {
     #[test]
     fn another_key_takes_none() {
         assert_eq!(answer("a", &buttons(&[prompt::quit()])), None);
+    }
+
+    /// Focus the button at `focused` of the question before a close, press Enter, and give the
+    /// answer.
+    fn enter_with_focus_on(focused: Option<usize>, cx: &mut TestAppContext) -> Option<usize> {
+        struct Blank;
+        impl Render for Blank {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_prompt_builder(build);
+        });
+        let window = cx.add_window(|window, cx| {
+            let view = cx.new(|_| Blank);
+            gpui_kit::component::Root::new(view, window, cx)
+        });
+        let mut answer = cx
+            .update_window(window.into(), |_, window, cx| {
+                let buttons = buttons(&[prompt::save(), prompt::discard(), prompt::keep_editing()]);
+                let answer = window.prompt(PromptLevel::Warning, "Save?", None, &buttons, cx);
+                window.render_frame(cx);
+                if let Some(focused) = focused {
+                    (0..=focused).for_each(|_| window.focus_next(cx));
+                    window.render_frame(cx);
+                    assert_eq!(window.find(focused).focused(), Some(true));
+                }
+                window.press(ENTER, cx);
+                answer
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+        answer.try_recv().expect("the prompt lives")
+    }
+
+    #[gpui_kit::test]
+    fn enter_presses_the_button_with_the_focus(cx: &mut TestAppContext) {
+        assert_eq!(enter_with_focus_on(Some(2), cx), Some(2));
+    }
+
+    #[gpui_kit::test]
+    fn enter_takes_the_first_button_while_no_button_has_the_focus(cx: &mut TestAppContext) {
+        assert_eq!(enter_with_focus_on(None, cx), Some(0));
     }
 }
