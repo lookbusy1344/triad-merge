@@ -1428,6 +1428,7 @@ impl DiffCli {
                 last_change: self.last_change,
                 diff: self.diff.over(&settings.two_way()),
                 title: self.title,
+                headings: None,
                 read_only: false,
             })),
             ((Some(_), Some(_), None), Some(_), _) => Err(UsageError::RevWithTwoFiles),
@@ -1813,6 +1814,7 @@ mod tests {
                 last_change: false,
                 diff: Settings::default().two_way(),
                 title: None,
+                headings: None,
                 read_only: false,
             })
         );
@@ -1825,6 +1827,7 @@ mod tests {
                 last_change: false,
                 diff: Settings::default().two_way(),
                 title: None,
+                headings: None,
                 read_only: false,
             })
         );
@@ -1840,6 +1843,7 @@ mod tests {
                     ..Settings::default().two_way()
                 },
                 title: Some("T".to_owned()),
+                headings: None,
                 read_only: false,
             })
         );
@@ -2257,6 +2261,7 @@ mod tests {
                     last_change: true,
                     diff: Settings::default().two_way(),
                     title: None,
+                    headings: None,
                     read_only: false,
                 })
             );

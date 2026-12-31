@@ -94,6 +94,24 @@ No pane then takes an edit. A conflict in the working copy shows its markers, an
 
 `read_only()` applies to the files. In a jj repository, `Request::changes` records the working copy in `@` before it lists the files, as each jj command does. This can write an operation to the repository, also with `read_only()`. `Request::diff` and `Request::diff_file` do not record the working copy when they open.
 
+### Show two versions of a file
+
+`open_diff` opens the diff window on two versions that are not on disk, such as those of two commits:
+
+```rust
+let diff = FileDiff { titles: [path.clone(), path.clone()], path, bytes: [before, after] };
+let revisions = Revisions { root, commits: [Some(parent_id), Some(commit_id)] };
+let opening = triad_embed::open_diff(diff, revisions, |end, cx| show_problems(end, cx), cx);
+```
+
+- The host reads the bytes. `None` is a side where the revision does not have the file.
+- The path is the title of the window, and names the language of the syntax colours. It is from the root of the repository.
+- The heading of a side has its title, then the change ID or the commit ID on a chip. A side without a commit has only its title.
+- `Request::diff_file(…).headings(…)` gives the same headings to the window on a file on disk.
+- No side takes an edit.
+- If each version that exists is an image, the image window opens.
+- The task and the callback operate as those of `open`. A binary file or a damaged encoding gives an `OpenError`.
+
 ## Put a diff into a panel
 
 `diff_view` gives the panes of one file at two revisions, side by side and read-only. They have no toolbar and no status bar.

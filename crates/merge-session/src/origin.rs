@@ -332,6 +332,31 @@ fn diff_in(
     })
 }
 
+/// The sources of two versions of the file `path`, from the root of `repo`, at `commits`. Each
+/// side shows its commit, and takes its origins from it if the file there holds its bytes. A side
+/// without a commit has neither.
+///
+/// # Errors
+///
+/// [`VcsError`] when the repository cannot be opened or read.
+pub fn find_versions(
+    repo: RunRepository,
+    path: &Utf8Path,
+    commits: [Option<CommitId>; 2],
+    inputs: [&Text; 2],
+) -> Result<Found, VcsError> {
+    let limit = repo.discovery().limit();
+    let Some(repo) = repo.into_open()? else {
+        return Ok(Found::none(inputs.len()));
+    };
+    let sources = commits
+        .iter()
+        .zip(inputs)
+        .map(|(commit, input)| first_exact(repo.as_ref(), path, input, commit))
+        .collect::<Result<_, _>>()?;
+    Ok(Found { sources, revisions: commits.into(), repo: Some(repo), limit })
+}
+
 /// The sources of `diff LEFT RIGHT` as `git difftool` or `jj diff --tool` runs it, in `cwd`
 /// with the window title `title`, `paths` joined to `cwd`. Both tools pass temporary copies, so each side takes its
 /// source by the byte check alone.

@@ -25,10 +25,10 @@ use std::sync::Arc;
 
 /// The icons of the windows. A host with its own asset source gives it these for each path that
 /// it does not know.
-pub use diff::{DiffError, DiffPanes, DiffStep, FileDiff, diff_view};
+pub use diff::{DiffError, DiffPanes, DiffStep, FileDiff, Revisions, diff_view};
 /// The `gpui-kit` that the windows use. The host must use the same version.
 pub use gpui_kit;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Global, Task};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, Global, Task};
 pub use merge_app::AppAssets as Assets;
 /// The name and icon of [`Options::identity`].
 pub use merge_app::Identity;
@@ -40,7 +40,7 @@ pub use merge_app::short_id_chip as id_chip;
 use merge_app::window::Watching;
 /// Open a file, such as the settings file, in the default text editor.
 pub use merge_app::{EditorError, open_in_editor};
-use merge_app::{ExitCode, Finish, FormError};
+use merge_app::{ExitCode, FileVersions, Finish, FormError};
 /// The actions that the keys of triad run in the panes of a diff. They go to the host.
 pub use merge_app::{NextDifference, PreviousDifference};
 /// The text buttons of the triad windows: one that finishes or writes, and one for all other
@@ -276,15 +276,57 @@ pub fn open(
         };
         let (finish, reports) = finish(on_end);
         let report = move |text: &str| reports.borrow_mut().push(text.to_owned());
-        let (claim, opening) = cx.update(|cx| {
-            let claim = finish.close_unless_claimed(cx);
-            (claim, merge_app::open_form(form, watching, finish, report, cx))
-        });
-        let opened = opening.await?;
-        // The channel has room for the one message, and its receiver waits for it.
-        let _ = claim.try_send(());
-        Ok(opened)
+        claimed(finish, |finish, cx| merge_app::open_form(form, watching, finish, report, cx), cx)
+            .await
     })
+}
+
+/// Open a read-only diff window on `diff`, whose bytes the host reads. The path is the title of
+/// the window. The heading of a side has its title, then the ID of its commit in `revisions`. If each version that exists is an
+/// image, the image window opens. The task and `on_end` operate as those of [`open`].
+///
+/// # Errors
+///
+/// The task fails with [`OpenError::NotInitialised`] before [`init`], and with
+/// [`OpenError::Window`] when a side is a different binary file or has a damaged encoding.
+pub fn open_diff(
+    diff: FileDiff,
+    revisions: Revisions,
+    on_end: impl FnOnce(End, &mut App) + 'static,
+    cx: &mut App,
+) -> Task<Result<Option<AnyWindowHandle>, OpenError>> {
+    let Some(Host { settings_file, ignored_keys, .. }) = cx.try_global::<Host>().cloned() else {
+        return Task::ready(Err(OpenError::NotInitialised));
+    };
+    let reading =
+        cx.background_spawn(async move { read_settings(settings_file.as_ref(), ignored_keys) });
+    cx.spawn(async move |cx| {
+        let (settings, errors) = reading.await;
+        let FileDiff { path, titles, bytes } = diff;
+        let Revisions { root, commits } = revisions;
+        let versions = FileVersions { root, commits, path, titles, bytes };
+        let (finish, _) = finish(on_end);
+        let open =
+            |finish, cx: &mut App| merge_app::open_versions(versions, settings, errors, finish, cx);
+        claimed(finish, open, cx).await
+    })
+}
+
+/// Wait for the window that `open` opens. If the task of the host goes before that, the window
+/// closes.
+async fn claimed(
+    finish: Finish,
+    open: impl FnOnce(Finish, &mut App) -> Task<Result<Option<AnyWindowHandle>, FormError>>,
+    cx: &mut AsyncApp,
+) -> Result<Option<AnyWindowHandle>, OpenError> {
+    let (claim, opening) = cx.update(|cx| {
+        let claim = finish.close_unless_claimed(cx);
+        (claim, open(finish, cx))
+    });
+    let opened = opening.await?;
+    // The channel has room for the one message, and its receiver waits for it.
+    let _ = claim.try_send(());
+    Ok(opened)
 }
 
 /// Ask `window`, a window of triad, to close, as its close button does. The window asks about

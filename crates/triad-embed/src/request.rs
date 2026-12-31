@@ -17,6 +17,7 @@ pub struct Request {
     pub(crate) dir: Option<PathBuf>,
     form: Form,
     title: Option<String>,
+    headings: Option<[String; 2]>,
     read_only: bool,
     ignores_immutable: bool,
 }
@@ -37,7 +38,14 @@ enum Form {
 
 impl Request {
     fn on_files(form: Form) -> Self {
-        Self { dir: None, form, title: None, read_only: false, ignores_immutable: false }
+        Self {
+            dir: None,
+            form,
+            title: None,
+            headings: None,
+            read_only: false,
+            ignores_immutable: false,
+        }
     }
 
     fn in_repository(dir: impl Into<PathBuf>, form: Form) -> Self {
@@ -45,6 +53,7 @@ impl Request {
             dir: Some(dir.into()),
             form,
             title: None,
+            headings: None,
             read_only: false,
             ignores_immutable: false,
         }
@@ -161,6 +170,13 @@ impl Request {
         Self { title: Some(title.into()), ..self }
     }
 
+    /// The names of the two sides in the headings, left then right, in place of the revision and
+    /// the path on disk. For [`Self::diff_file`]. It has no effect on the other requests.
+    #[must_use]
+    pub fn headings(self, headings: [String; 2]) -> Self {
+        Self { headings: Some(headings), ..self }
+    }
+
     /// A diff that changes no file: no pane takes an edit, and a conflict has no Resolve. For
     /// [`Self::diff`], [`Self::changes`] and [`Self::diff_file`]. The windows of the other
     /// requests write, so with this option they do not open.
@@ -201,7 +217,7 @@ impl Request {
 
     /// The form of this request, with the options of `settings`.
     pub(crate) fn window(self, settings: &Settings) -> Window {
-        let Self { dir, form, title, read_only, ignores_immutable: _ } = self;
+        let Self { dir, form, title, headings, read_only, ignores_immutable: _ } = self;
         let options = || DiffFlags::default().merge_options(settings, &MergeOptions::default());
         match form {
             Form::Merge { files, output } => Window::Merge(Merge {
@@ -233,6 +249,7 @@ impl Request {
                 last_change: false,
                 diff: settings.two_way(),
                 title,
+                headings,
                 read_only,
             },
             Form::Resolve { path, rev } => Window::Resolve(Resolve {

@@ -60,7 +60,7 @@ impl Resolver {
                 discovery: repo.discovery().clone(),
                 settings: settings.clone(),
             }),
-            DiffLookup::Tool { .. } => None,
+            DiffLookup::Tool { .. } | DiffLookup::Versions { .. } => None,
         }
     }
 

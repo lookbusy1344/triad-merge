@@ -23,6 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use camino::Utf8PathBuf;
 use gpui_kit::base::ScrollbarMode;
 use gpui_kit::base::input::{GutterMark, GutterMarkColumn, InputHighlighterFactory, SpacerNote};
 use gpui_kit::component::input::{
@@ -61,7 +62,7 @@ use merge_view::diff::{
 use merge_view::fold::{self, FillerNote, Fold, FoldRow, Opened};
 use merge_view::scroll::{Follow, ScrollSync, TopAnchor};
 use merge_view::spacer::RegionSpacer;
-use vcs::{Annotation, IdKind, LineOrigin, RepoKind, RevSpec, VcsError};
+use vcs::{Annotation, CommitId, IdKind, LineOrigin, RepoKind, RevSpec, VcsError};
 
 use crate::blink::{self, EdgeBar, Flash, SearchSteps};
 use crate::closing::WriteTask;
@@ -269,6 +270,8 @@ pub enum DiffLookup {
     Native { path: PathBuf, rev: Option<RevSpec>, repo: Handoff },
     /// `diff LEFT RIGHT`, as `git difftool` and `jj diff --tool` run it, in `cwd`.
     Tool { paths: [PathBuf; 2], title: Option<String>, cwd: PathBuf, repo: Handoff },
+    /// Two versions of the file `path`, from the root of the repository, each at its commit.
+    Versions { path: Utf8PathBuf, commits: [Option<CommitId>; 2], repo: Handoff },
 }
 
 impl DiffLookup {
@@ -278,7 +281,7 @@ impl DiffLookup {
     pub fn working_copy(&self) -> Option<WorkingCopy> {
         match self {
             Self::Native { repo, .. } => repo.working_copy(),
-            Self::Tool { .. } => None,
+            Self::Tool { .. } | Self::Versions { .. } => None,
         }
     }
 
@@ -293,6 +296,9 @@ impl DiffLookup {
                 let repo = repo.take();
                 let paths = paths.each_ref().map(|path| cwd.join(path));
                 merge_session::origin::find_diff_tool(repo, &paths, title.as_deref(), cwd, inputs)?
+            }
+            Self::Versions { path, commits, repo } => {
+                merge_session::origin::find_versions(repo.take(), path, commits.clone(), inputs)?
             }
         };
         Ok((found.annotate(&inputs), found.describe()))
@@ -313,6 +319,8 @@ struct Carried {
 pub struct DiffSettings {
     /// The window title; [`strings::APP_NAME`] without one.
     pub title: Option<String>,
+    /// The heading of the right side, in place of the path of its file.
+    pub right_heading: Option<String>,
     pub options: DiffOptions,
     /// Watch both files for changes on disk (spec §6.1). Tests call
     /// [`DiffWindow::disk_changed`] instead.
@@ -376,6 +384,7 @@ impl Default for DiffSettings {
     fn default() -> Self {
         Self {
             title: None,
+            right_heading: None,
             options: DiffOptions::default(),
             watch: false,
             typography: Typography::default(),
@@ -436,6 +445,8 @@ struct GapMark {
 
 struct Pane {
     origin: Origin,
+    /// The name in the heading, in place of the origin's.
+    heading: Option<String>,
     editor: Entity<EditorState>,
     recorded: Recorded,
     bands: RangeDecorationCollection,
@@ -934,7 +945,7 @@ impl DiffWindow {
         });
         let [left, right] = files;
         let panes = [(Side::Left, left), (Side::Right, right)].map(|(side, file)| {
-            let pane = new_pane(&doc, side, file, &look, window, cx);
+            let pane = new_pane(&doc, side, file, &look, window, cx).headed(side, settings);
             subscriptions.extend(Self::subscribe_pane(&pane.editor, side, window, cx));
             pane
         });
@@ -1845,7 +1856,7 @@ impl DiffWindow {
     fn refresh_title(&mut self, side: Side) {
         let modified = self.session.modified(side);
         let pane = self.pane_mut(side);
-        pane.title = title(&pane.origin, modified);
+        pane.title = title(&pane.name(), modified);
     }
 
     /// The side whose editor has the focus: undo and redo act on it.
@@ -3092,8 +3103,25 @@ fn index(side: Side) -> usize {
     }
 }
 
-fn title(origin: &Origin, modified: bool) -> SharedString {
-    let name = escaped(&origin.name()).into_owned();
+impl Pane {
+    /// This pane of `side`, with the heading that `settings` give it.
+    fn headed(self, side: Side, settings: &DiffSettings) -> Self {
+        match (side, &settings.right_heading) {
+            (Side::Right, Some(heading)) => {
+                Self { title: title(heading, false), heading: Some(heading.clone()), ..self }
+            }
+            _ => self,
+        }
+    }
+
+    /// The name in the heading.
+    fn name(&self) -> Cow<'_, str> {
+        self.heading.as_deref().map_or_else(|| self.origin.name(), Cow::Borrowed)
+    }
+}
+
+fn title(name: &str, modified: bool) -> SharedString {
+    let name = escaped(name).into_owned();
     if modified { format!("{name}{}", strings::MODIFIED).into() } else { name.into() }
 }
 
@@ -3192,8 +3220,9 @@ fn new_pane(
     });
     let lookalikes = EditorFrames::new(&editor, look.lookalikes, look.tones.lookalike(), cx);
     Pane {
-        title: title(&file.origin, false),
+        title: title(&file.origin.name(), false),
         origin: file.origin,
+        heading: None,
         editor,
         recorded,
         bands,

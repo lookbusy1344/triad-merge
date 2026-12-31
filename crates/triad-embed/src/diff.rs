@@ -1,5 +1,7 @@
 //! The panes of a diff, for a panel in a window of the host.
 
+use std::path::PathBuf;
+
 use gpui_kit::{AnyView, App, AppContext as _, Entity, Task, Window};
 use merge_app::RevisionDiff;
 pub use merge_app::diff_window::DiffStep;
@@ -8,7 +10,7 @@ use merge_core::text::{DecodeError, Text};
 
 use crate::{Host, read_settings};
 
-/// One file at two revisions.
+/// One file at two revisions, for [`diff_view`] and [`open_diff`](crate::open_diff).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDiff {
     /// The path of the file, which names its language.
@@ -17,6 +19,17 @@ pub struct FileDiff {
     pub titles: [String; 2],
     /// The bytes of each side; none where the revision does not have the file.
     pub bytes: [Option<Vec<u8>>; 2],
+}
+
+/// The repository and the commits of the two sides of a [`FileDiff`]. The path of the file is then
+/// from the root of the repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revisions {
+    /// A directory in the repository.
+    pub root: PathBuf,
+    /// The commit of each side in hex. None for a side that is no commit, such as the merge of
+    /// several parents.
+    pub commits: [Option<String>; 2],
 }
 
 /// Why there are no panes.

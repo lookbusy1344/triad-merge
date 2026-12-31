@@ -4,13 +4,20 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 
+use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, TestAppContext, VisualTestContext, Window};
+use merge_app::FormError;
+use merge_app::diff_window::DiffWindow;
+use merge_app::image_window::heading_id;
 use merge_app::settings_banner::BANNER_ID;
 use merge_app::window::JOURNAL_DEBOUNCE;
 use merge_core::diff2::Side;
+use merge_core::text::DecodeError;
 use tempfile::TempDir;
-use triad_embed::{End, LocalOffset, OpenError, Options, Outcome, Request, gpui_kit};
+use triad_embed::{
+    End, FileDiff, LocalOffset, OpenError, Options, Outcome, Request, Revisions, gpui_kit,
+};
 
 /// The options of a test: the default settings, no recovery journal, and no watch of files.
 fn options() -> Options {
@@ -766,6 +773,107 @@ fn a_read_only_diff_of_two_files_writes_neither(cx: &mut TestAppContext) {
     assert_ne!(read(&left), "A\nb\nc\n", "without the option, the same keys write");
 }
 
+/// The versions are in no repository.
+fn open_versions(cx: &mut TestAppContext, bytes: [Option<&[u8]>; 2]) -> (Opened, Ends) {
+    let dir = files();
+    open_revisions(cx, Revisions { root: dir.path().to_owned(), commits: [None, None] }, bytes)
+}
+
+fn open_revisions(
+    cx: &mut TestAppContext,
+    revisions: Revisions,
+    bytes: [Option<&[u8]>; 2],
+) -> (Opened, Ends) {
+    let diff = FileDiff {
+        path: "a.txt".to_owned(),
+        titles: ["Parent".to_owned(), "Commit".to_owned()],
+        bytes: bytes.map(|side| side.map(<[u8]>::to_vec)),
+    };
+    let ends = Ends::default();
+    let record = ends.clone();
+    let on_end = move |end, cx: &mut App| record.0.borrow_mut().push((end, cx.windows().len()));
+    let opening = cx.update(|cx| triad_embed::open_diff(diff, revisions, on_end, cx));
+    let opened = cx.foreground_executor().block_test(opening);
+    cx.run_until_parked();
+    (opened, ends)
+}
+
+/// The heading and the text of each side of a diff window.
+fn sides(cx: &mut TestAppContext, window: AnyWindowHandle) -> [(String, String); 2] {
+    window
+        .update(cx, |root, _, cx| {
+            let root = root.downcast::<Root>().expect("a window of triad");
+            let view = root.read(cx).view().clone().downcast::<DiffWindow>().expect("a diff");
+            let view = view.read(cx);
+            [Side::Left, Side::Right].map(|side| {
+                (view.title(side).to_string(), view.editor(side).read(cx).text().to_string())
+            })
+        })
+        .expect("the window is open")
+}
+
+#[gpui_kit::test]
+fn a_diff_of_two_versions_has_the_headings_of_the_host_and_takes_no_edit(cx: &mut TestAppContext) {
+    host(cx);
+    let (opened, ends) = open_versions(cx, [Some(b"a\n"), Some(b"b\n")]);
+    let shown = window(opened);
+    let expected =
+        [("Parent", "a\n"), ("Commit", "b\n")].map(|(a, b)| (a.to_owned(), b.to_owned()));
+    assert_eq!(sides(cx, shown), expected);
+    let title = VisualTestContext::from_window(shown, cx).window_title();
+    assert_eq!(title.as_deref(), Some("a.txt"));
+    type_and_save(cx, shown);
+    assert_eq!(sides(cx, shown), expected);
+    press(cx, shown, "secondary-w");
+    assert!(!cx.has_pending_prompt(), "nothing is unsaved");
+    assert_eq!(ends.outcomes(), [Outcome::Done]);
+    assert_eq!(ends.windows(), [0]);
+}
+
+#[gpui_kit::test]
+fn a_version_without_the_file_tells_it_in_its_heading(cx: &mut TestAppContext) {
+    host(cx);
+    let (opened, _) = open_versions(cx, [None, Some(b"b\n")]);
+    let [left, right] = sides(cx, window(opened));
+    assert_eq!(left, ("Parent (no file)".to_owned(), String::new()));
+    assert_eq!(right, ("Commit".to_owned(), "b\n".to_owned()));
+}
+
+/// The signature of a PNG file and a NUL byte, as in each PNG file.
+const IMAGE: &[u8] = b"\x89PNG\r\n\x1a\n\0";
+
+/// The image does not decode, so the heading has no size of it.
+#[gpui_kit::test]
+fn versions_that_are_images_open_the_image_window(cx: &mut TestAppContext) {
+    host(cx);
+    for (bytes, heading) in
+        [([Some(IMAGE), Some(IMAGE)], "Parent"), ([None, Some(IMAGE)], "Parent (no file)")]
+    {
+        let (opened, _) = open_versions(cx, bytes);
+        let label = window(opened).update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            window.find(heading_id(0)).label().map(str::to_owned)
+        });
+        let label = label.expect("the window is open").expect("a heading");
+        assert!(label.starts_with(heading), "{label}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_binary_version_opens_no_window(cx: &mut TestAppContext) {
+    host(cx);
+    for bytes in [[Some(IMAGE), Some(&b"text\n"[..])], [Some(b"a\0"), None]] {
+        let (opened, ends) = open_versions(cx, bytes);
+        let error = opened.expect_err("a binary file");
+        assert!(
+            matches!(error, OpenError::Window(FormError::Decode(DecodeError::Binary))),
+            "{error:?}"
+        );
+        assert_eq!(ends.outcomes(), []);
+    }
+    assert_eq!(cx.windows(), []);
+}
+
 #[gpui_kit::test]
 fn a_read_only_diff_of_two_directories_writes_no_file(cx: &mut TestAppContext) {
     host(cx);
@@ -880,6 +988,79 @@ mod jj_repo {
         let (opened, ends) = open(cx, Request::converge(fixture.root().as_std_path(), None));
         assert!(matches!(opened, Ok(None)), "{opened:?}");
         assert_eq!(ends.outcomes(), [Outcome::Done]);
+    }
+
+    /// The title of each side, and the ID on its chip.
+    fn headings(cx: &mut TestAppContext, window: AnyWindowHandle) -> [(String, Option<String>); 2] {
+        window
+            .update(cx, |root, _, cx| {
+                let root = root.downcast::<Root>().expect("a window of triad");
+                let view = root.read(cx).view().clone().downcast::<DiffWindow>().expect("a diff");
+                [Side::Left, Side::Right].map(|side| {
+                    let text = view.read(cx).heading_text(side);
+                    (text.title.to_string(), text.chip.map(|chip| chip.id.text.to_string()))
+                })
+            })
+            .expect("the window is open")
+    }
+
+    /// The first letters of the change ID, as the chip shows them.
+    fn short(commit: &Committed) -> String {
+        const LETTERS: usize = 8;
+        commit.change_id[..LETTERS].to_owned()
+    }
+
+    #[gpui_kit::test]
+    fn the_headings_of_two_versions_have_the_ids_of_their_commits(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = Fixture::new();
+        let first = fixture.commit("first", &[("a.txt", b"a\n")]);
+        let second = fixture.commit("second", &[("a.txt", b"b\n")]);
+        let ids = [&first, &second].map(|commit| Some(commit.commit.clone()));
+        let open = |cx: &mut TestAppContext, commits, bytes| {
+            let revisions = Revisions { root: root(&fixture).to_owned(), commits };
+            let shown = window(open_revisions(cx, revisions, bytes).0);
+            headings(cx, shown)
+        };
+        let [parent, commit] = ["Parent", "Commit"].map(str::to_owned);
+        assert_eq!(
+            open(cx, ids.clone(), [Some(b"a\n"), Some(b"b\n")]),
+            [(parent.clone(), Some(short(&first))), (commit.clone(), Some(short(&second)))]
+        );
+        let [_, id] = ids;
+        assert_eq!(
+            open(cx, [None, id], [Some(b"merged\n"), Some(b"b\n")]),
+            [(parent, None), (commit, Some(short(&second)))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_file_on_disk_has_the_headings_of_the_host(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = Fixture::new();
+        let first = fixture.commit("first", &[("a.txt", b"a\n")]);
+        fixture.check_out_to_disk();
+        let named = |path: &str| {
+            Request::diff_file(root(&fixture), path, None).headings([path.into(), path.into()])
+        };
+        let shown = window(open(cx, named("a.txt")).0);
+        let [left, right] = headings(cx, shown);
+        assert_eq!(left, ("a.txt".to_owned(), Some(short(&first))));
+        assert_eq!(right.0, "a.txt");
+        assert!(right.1.is_some(), "the ID of `@`");
+        shown
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(merge_app::diff_window::pane_id(Side::Right), cx);
+                window.input("x", cx);
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+        assert_eq!(headings(cx, shown)[1].0, "a.txt ●");
+
+        std::fs::write(root(&fixture).join("new.txt"), "n\n").expect("the file writes");
+        let shown = window(open(cx, named("new.txt")).0);
+        assert_eq!(headings(cx, shown)[0].0, "new.txt (no file)");
     }
 
     fn root(fixture: &Fixture) -> &Path {

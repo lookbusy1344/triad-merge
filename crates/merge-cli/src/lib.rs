@@ -467,10 +467,10 @@ fn prepare_window(
             let repo = changes_repository(need_cwd()?, run.discovery)?;
             Prepared::new(Window::DiffChanges { rev, diff, title, read_only }, repo)
         }
-        Window::DiffNative { path, rev, op, last_change, diff, title, read_only } => {
+        Window::DiffNative { path, rev, op, last_change, diff, title, headings, read_only } => {
             let repo = run.discovery.of_file(&path);
             Prepared::new(
-                Window::DiffNative { path, rev, op, last_change, diff, title, read_only },
+                Window::DiffNative { path, rev, op, last_change, diff, title, headings, read_only },
                 repo,
             )
         }

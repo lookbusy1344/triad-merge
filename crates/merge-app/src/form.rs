@@ -11,7 +11,7 @@ use merge_config::settings::{DiffLayout, Settings as Stored};
 use merge_content::ByteLimit;
 use merge_core::diff::DiffOptions;
 use merge_core::document::{MergeDocument, MergeOptions, OutputEnding};
-use merge_core::text::Text;
+use merge_core::text::{DecodeError, Text};
 use merge_session::MergeRules;
 use merge_session::diff_tool::{self, Access, Tool, ToolPair, ToolSide};
 use merge_session::edit::Target;
@@ -24,12 +24,12 @@ use merge_session::invocation::{
 use merge_session::jj_native::Listing;
 use merge_session::native::{InterdiffFile, NativeError};
 use merge_session::replay::{self, ListedBy};
-use merge_session::repository::{Handoff, RunRepository};
+use merge_session::repository::{Discovery, Handoff, RunRepository};
 use merge_session::resolve::{Destination, ResolveError, Snapshot};
 use merge_session::semantics::Caller;
 use merge_session::{SessionError, WindowForm};
 use merge_view::status::FileNames;
-use vcs::{RepoKind, RevSpec};
+use vcs::{CommitId, RepoKind, RevSpec};
 
 use crate::absorb_window::{self, AbsorbStart, Handed};
 use crate::conflict_view::Opened;
@@ -60,6 +60,8 @@ pub enum FormError {
     Tree(#[from] TreeError),
     #[error(transparent)]
     Native(#[from] NativeError),
+    #[error(transparent)]
+    Decode(#[from] DecodeError),
     #[error(transparent)]
     Resolve(#[from] ResolveError),
     /// The form names no file or change to open.
@@ -120,6 +122,35 @@ pub fn open_form(
     cx: &mut App,
 ) -> Task<Result<Option<AnyWindowHandle>, FormError>> {
     let loading = cx.background_spawn(async move { load(form, watching, None) });
+    open_loaded(loading, finish, report, cx)
+}
+
+/// Open the read-only diff window of one file at two revisions, in the application `cx`, which
+/// runs already. Two images open the image window. The task and `finish` operate as those of
+/// [`open_form`]. A bad line of the settings file, `errors`, shows in the banner of the window.
+///
+/// # Errors
+///
+/// The task fails with [`FormError::Decode`] when a side is neither text nor an image beside an
+/// image, and with [`FormError::Open`] when the platform refuses the window.
+pub fn open_versions(
+    versions: FileVersions,
+    settings: Stored,
+    errors: Vec<String>,
+    finish: Finish,
+    cx: &mut App,
+) -> Task<Result<Option<AnyWindowHandle>, FormError>> {
+    let loading = cx.background_spawn(async move { load_versions(versions, &settings, errors) });
+    open_loaded(loading, finish, |_| {}, cx)
+}
+
+/// Open the window that `loading` gives.
+fn open_loaded(
+    loading: Task<Result<Loaded, FormError>>,
+    finish: Finish,
+    report: impl Fn(&str) + 'static,
+    cx: &mut App,
+) -> Task<Result<Option<AnyWindowHandle>, FormError>> {
     cx.spawn(async move |cx| match loading.await? {
         Loaded::Ended(code) => {
             cx.update(|cx| finish.call(code, cx));
@@ -177,8 +208,9 @@ pub(crate) fn load(
             let source = Source::Changes { rev, read_only };
             Ok(dirs_window(dir_start(source, title, diff, &repo, base)))
         }
-        Window::DiffNative { path, rev, op, last_change, diff, title, read_only } => {
-            let window = NativeDiff { path, rev, op, last_change, diff, title, read_only };
+        Window::DiffNative { path, rev, op, last_change, diff, title, headings, read_only } => {
+            let window =
+                NativeDiff { path, rev, op, last_change, diff, title, headings, read_only };
             load_native_diff(window, repo, base, errors)
         }
         Window::History(history) => Ok(load_history(history, listing, &repo, base)),
@@ -693,6 +725,7 @@ struct NativeDiff {
     last_change: bool,
     diff: DiffOptions,
     title: Option<String>,
+    headings: Option<[String; 2]>,
     read_only: bool,
 }
 
@@ -704,7 +737,7 @@ fn load_native_diff(
     base: WindowSettings,
     errors: Vec<String>,
 ) -> Result<Loaded, FormError> {
-    let NativeDiff { path, rev, op, last_change, diff, title, read_only } = window;
+    let NativeDiff { path, rev, op, last_change, diff, title, headings, read_only } = window;
     let dir = base.cwd.as_deref();
     let kind = repo.kind();
     let loaded = match &op {
@@ -720,8 +753,18 @@ fn load_native_diff(
     let merge = MergeSource::beside_right(file.clone(), native.conflict.take(), repo.discovery())
         .map(|source| Box::new(ConflictMerge::new(source, base.clone())));
     let origins = DiffLookup::Native { path: file, rev, repo: Handoff::new(repo) };
-    let (left, right) = native_sides(native, base.limit, read_only)?;
-    let settings = DiffSettings { merge, ..diff_settings(title, diff, base, Some(origins), kind) };
+    let (heading, right_heading) = headings.map(|[left, right]| (left, right)).unzip();
+    let exists = native.left_at.exists;
+    let (mut left, right) = native_sides(native, base.limit, read_only)?;
+    if let Some(heading) = heading {
+        let title = if exists { heading } else { strings::no_file(&heading) };
+        left = DiffFile::revision(left.text, title);
+    }
+    let settings = DiffSettings {
+        right_heading,
+        merge,
+        ..diff_settings(title, diff, base, Some(origins), kind)
+    };
     Ok(diff_window_of(left, right, settings, errors))
 }
 
@@ -841,6 +884,7 @@ pub(crate) fn diff_settings(
             .map_or(ConflictHelp::None, |resolver| ConflictHelp::Resolve(Box::new(resolver))),
         working_copy: origins.as_ref().and_then(DiffLookup::working_copy),
         title,
+        right_heading: None,
         options,
         watch: base.watch_output.is_on(),
         typography: base.typography,
@@ -898,6 +942,73 @@ pub(crate) fn working_dir(cwd: Option<&Path>) -> PathBuf {
     cwd.map_or_default(Path::to_path_buf)
 }
 
+/// The bytes of one file at two revisions, for [`open_versions`].
+#[derive(Debug, Clone)]
+pub struct FileVersions {
+    /// A directory in the repository of the revisions.
+    pub root: PathBuf,
+    /// The commit of each side in hex, which its heading shows on a chip; none for a side that
+    /// is no commit, such as the merge of several.
+    pub commits: [Option<String>; 2],
+    /// The path of the file from the root of the repository, which is the title of the window and names the language.
+    pub path: String,
+    /// The headings of the two sides, left then right.
+    pub titles: [String; 2],
+    /// The bytes of each side; none where the revision does not have the file.
+    pub bytes: [Option<Vec<u8>>; 2],
+}
+
+/// The image window when each version that exists is an image, else the diff window.
+fn load_versions(
+    versions: FileVersions,
+    stored: &Stored,
+    errors: Vec<String>,
+) -> Result<Loaded, FormError> {
+    let FileVersions { root, commits, path, titles, bytes: [left, right] } = versions;
+    let [left_title, right_title] = titles;
+    let base = window_settings(stored);
+    let is_image = |side: &Option<Vec<u8>>| {
+        side.as_ref().is_none_or(|bytes| merge_session::image::sniff(bytes).is_some())
+    };
+    let exists = left.is_some() || right.is_some();
+    if exists && is_image(&left) && is_image(&right) {
+        let side = |title: String, bytes: Option<Vec<u8>>| ImageSide {
+            title: if bytes.is_some() { title } else { strings::no_file(&title) },
+            bytes,
+        };
+        let sides = [side(left_title, left), side(right_title, right)];
+        let pair = ImagePair { title: strings::shown_path(&path).into_owned(), sides }.decode();
+        return Ok(window(move |outlet, cx| {
+            crate::image_window::open(pair, &base, outlet.finish, cx)
+        }));
+    }
+    let side = |title, bytes: Option<Vec<u8>>| {
+        bytes.map(Text::decode).transpose().map(|text| revision_side(title, text))
+    };
+    let (left, right) = (side(left_title, left)?, side(right_title, right)?);
+    let repo = Discovery::default().with_limit(base.limit).find([root.as_path()]);
+    let kind = repo.kind();
+    let origins = DiffLookup::Versions {
+        path: path.clone().into(),
+        commits: commits.map(|commit| commit.map(CommitId::new)),
+        repo: Handoff::new(repo),
+    };
+    let options = base.diff_options.clone();
+    let settings = DiffSettings {
+        watch: false,
+        ..diff_settings(Some(path), options, base, Some(origins), kind)
+    };
+    Ok(diff_window_of(left, right, settings, errors))
+}
+
+/// The side of a file at the revision `title`. Without a text, the file does not exist there.
+fn revision_side(title: String, text: Option<Text>) -> DiffFile {
+    match text {
+        Some(text) => DiffFile::revision(text, title),
+        None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&title)),
+    }
+}
+
 /// One file at two revisions, for a host that shows the difference in a view of its own.
 #[derive(Debug, Clone)]
 pub struct RevisionDiff {
@@ -922,12 +1033,8 @@ impl RevisionDiff {
     #[must_use]
     pub fn compare(self, settings: &Stored) -> ComparedDiff {
         let Self { path, titles, texts: [left, right] } = self;
-        let side = |title: String, text| match text {
-            Some(text) => DiffFile::revision(text, title),
-            None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&title)),
-        };
         let [left_title, right_title] = titles;
-        let files = [side(left_title, left), side(right_title, right)];
+        let files = [revision_side(left_title, left), revision_side(right_title, right)];
         ComparedDiff {
             path,
             compared: Compared::new(files, window_settings(settings).diff_options),

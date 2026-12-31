@@ -42,6 +42,7 @@ pub enum Window {
     /// `op`: the jj operation whose working-copy commit is the left side, in place of `rev`.
     /// `last_change`: the left side is the parent of the last commit that changed the file.
     /// `read_only`: the window does not write the working-copy file.
+    /// `headings`: the names of the sides, left then right, in place of the revision and the path.
     DiffNative {
         path: PathBuf,
         rev: Option<String>,
@@ -49,6 +50,7 @@ pub enum Window {
         last_change: bool,
         diff: DiffOptions,
         title: Option<String>,
+        headings: Option<[String; 2]>,
         read_only: bool,
     },
     /// A conflict read from the repository at the working directory: `path`'s, or the first
