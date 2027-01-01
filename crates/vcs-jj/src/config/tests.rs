@@ -8,7 +8,7 @@ use rand::SeedableRng as _;
 use rand_chacha::ChaCha20Rng;
 use tempfile::TempDir;
 
-use super::{ConfigEnv, ConfigError, JjConfig, excludes_file, load};
+use super::{ConfigEnv, ConfigError, JjConfig, excludes_file, load, user_settings};
 use crate::testing::Fixture;
 
 const MEBIBYTE: u64 = 1024 * 1024;
@@ -462,4 +462,37 @@ fn options_carry_the_size_limit_and_matchers() {
     let path = RepoPath::from_internal_string("a.txt").unwrap();
     assert!(!options.start_tracking_matcher.matches(path));
     assert!(!options.force_tracking_matcher.matches(path));
+}
+
+/// As `jj git init` reads them in a directory without a repository. The environment wins over the
+/// files, and a scope for a repository does not apply.
+#[test]
+fn the_settings_outside_a_repository_are_those_of_the_user() {
+    let mut home = Home::new();
+    home.write("etc/jj/config.toml", "git.object-hash = 'sha256'\nuser.email = 'system'\n");
+    let root = home.path("repo").display().to_string();
+    home.write(
+        ".config/jj/config.toml",
+        &format!(
+            "user.email = 'file'\ngit.colocate = false\n\
+             [[--scope]]\n--when.hostnames = ['host-a']\nuser.name = 'Here'\n\
+             [[--scope]]\n--when.repositories = ['{root}']\ngit.colocate = true\n"
+        ),
+    );
+    home.set("JJ_EMAIL", "environment");
+    let settings = user_settings(&home.env).unwrap();
+    assert_eq!(settings.user_name(), "Here");
+    assert_eq!(settings.user_email(), "environment");
+    assert_eq!(settings.get_string("git.object-hash").unwrap(), "sha256");
+    assert!(!settings.get_bool("git.colocate").unwrap());
+    assert_eq!(settings.operation_hostname(), "host-a");
+    assert_eq!(settings.operation_username(), "user-a");
+}
+
+#[test]
+fn the_settings_outside_a_repository_name_a_file_that_is_not_toml() {
+    let home = Home::new();
+    let file = home.write(".config/jj/config.toml", "user = \n");
+    let error = user_settings(&home.env).unwrap_err();
+    assert!(matches!(&error, ConfigError::Load { path, .. } if *path == file), "{error}");
 }

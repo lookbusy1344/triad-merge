@@ -334,13 +334,18 @@ fn resolve(
     Ok(jj_lib::config::resolve(config, &context)?)
 }
 
-/// The settings jj would use in the workspace at `workspace_root`, whose repository is at
-/// `repo_path`.
-fn settings(
-    env: &ConfigEnv,
-    workspace_root: &Path,
-    repo_path: &Path,
-) -> Result<UserSettings, ConfigError> {
+/// The settings that jj uses outside a repository, such as for a new one. Only reads.
+///
+/// # Errors
+///
+/// [`ConfigError::Load`] when a file cannot be read or is not TOML, and [`ConfigError::Get`] when
+/// a value has an incorrect type.
+pub fn user_settings(env: &ConfigEnv) -> Result<UserSettings, ConfigError> {
+    complete(env, base(env)?, None)
+}
+
+/// The defaults of jj with the system and user files added.
+fn base(env: &ConfigEnv) -> Result<StackedConfig, ConfigError> {
     #[expect(
         clippy::expect_used,
         reason = "invariant: `CLI_DEFAULTS` is a constant, which every settings test parses"
@@ -350,7 +355,31 @@ fn settings(
     let mut defaults = StackedConfig::with_defaults();
     defaults.add_layer(cli_defaults);
     defaults.add_layer(env.base_layer()?);
-    let mut config = user_files(env, defaults)?;
+    user_files(env, defaults)
+}
+
+/// `config` with the layers above each file, and with its scopes resolved as in [`resolve`].
+fn complete(
+    env: &ConfigEnv,
+    mut config: StackedConfig,
+    workspace: Option<(&Path, &Path)>,
+) -> Result<UserSettings, ConfigError> {
+    config.add_layer(env.overrides_layer()?);
+    let mut fsmonitor = ConfigLayer::empty(ConfigSource::CommandArg);
+    fsmonitor.set_value(FSMONITOR_BACKEND, NO_FSMONITOR)?;
+    config.add_layer(fsmonitor);
+    let resolved = resolve(env, &config, workspace)?;
+    Ok(UserSettings::from_config_and_home_dir(resolved, env.home_dir.clone())?)
+}
+
+/// The settings jj would use in the workspace at `workspace_root`, whose repository is at
+/// `repo_path`.
+fn settings(
+    env: &ConfigEnv,
+    workspace_root: &Path,
+    repo_path: &Path,
+) -> Result<UserSettings, ConfigError> {
+    let mut config = base(env)?;
     if let Some(root) = env.jj_config_dir() {
         let mut rng = env.rng();
         let secure = [
@@ -371,12 +400,7 @@ fn settings(
             }
         }
     }
-    config.add_layer(env.overrides_layer()?);
-    let mut fsmonitor = ConfigLayer::empty(ConfigSource::CommandArg);
-    fsmonitor.set_value(FSMONITOR_BACKEND, NO_FSMONITOR)?;
-    config.add_layer(fsmonitor);
-    let resolved = resolve(env, &config, Some((workspace_root, repo_path)))?;
-    Ok(UserSettings::from_config_and_home_dir(resolved, env.home_dir.clone())?)
+    complete(env, config, Some((workspace_root, repo_path)))
 }
 
 /// jj's merge settings, each none when no layer sets it.
