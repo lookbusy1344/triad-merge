@@ -1,11 +1,10 @@
 # cargo-audit does not read `deny.toml`, so each accepted advisory is in the two files.
 [advisories]
 ignore = [
-    # `docs/gpui-kit-issues.md` § Linux: a D-Bus message can stop the connection. Remove this
-    # entry with the one in `deny.toml`.
-    "RUSTSEC-2026-0724",
-    # zbus and zvariant: a D-Bus peer can stop the connection, fill the memory or cause a panic.
-    # Remove these entries with those in `deny.toml`.
+    # zbus: a D-Bus peer can stop the connection or fill the memory. Remove each entry with the
+    # one in `deny.toml`.
     "RUSTSEC-2026-0740",
-    "RUSTSEC-2026-0741",
+    # Only on Linux: bad data for zgvariant, and a deadlock of a zbus service.
+    "RUSTSEC-2026-0751",
+    "RUSTSEC-2026-0752",
 ]

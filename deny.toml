@@ -7,12 +7,11 @@ all-features = true
 yanked = "deny"
 # Unmaintained crates deep in the GPUI and jj-lib trees are outside our control; flag only direct dependencies.
 unmaintained = "workspace"
-# `docs/gpui-kit-issues.md` § Linux: a D-Bus message can stop the connection.
-# `.cargo/audit.toml` has the same entry for cargo-audit.
+# `.cargo/audit.toml` has the same entries for cargo-audit.
 ignore = [
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 has no fix, and gpui_platform_linux needs it through accesskit_unix and ashpd. Remove this entry when Cargo.lock has only zbus 6.9.0 or later" },
     { id = "RUSTSEC-2026-0740", reason = "a D-Bus peer can stop the connection or fill the memory. Remove this entry when Cargo.lock has only zbus 5.19.2 or later 5.x, or 6.10.0 or later. The minimum publish age holds them until 2027-01-01" },
-    { id = "RUSTSEC-2026-0741", reason = "D-Bus data can fill the memory or cause a panic. Remove this entry when Cargo.lock has zvariant 5.15.2 or later. The minimum publish age holds it until 2027-01-01" },
+    { id = "RUSTSEC-2026-0751", reason = "only on Linux, through oo7: bad data can fill the memory or cause a panic. Remove this entry when Cargo.lock has zgvariant 2.1.0 or later. The minimum publish age holds it until 2027-01-03" },
+    { id = "RUSTSEC-2026-0752", reason = "only on Linux: a deadlock can stop a D-Bus service. Remove this entry when Cargo.lock has only zbus 5.19.3 or later 5.x, or 6.12.0 or later. The minimum publish age holds them until 2027-01-03" },
 ]
 
 [licenses]
