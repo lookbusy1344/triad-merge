@@ -1,239 +1,46 @@
-//! The windows' text in each language (spec §6.5). Each language has a Project Fluent
-//! catalogue, `locales/<tag>.ftl`, built into the binary. [`crate::strings`] is the only
-//! caller: it names a message and its arguments, and this module formats it in the language
-//! the run chose. A message missing from a catalogue, or one that fails to format, falls back
-//! to English (`DESIGN.md` §E3.6).
+//! The text of the windows in each language (spec §6.5). Each language has a Project Fluent
+//! catalogue, `locales/<tag>.ftl`, built into the binary. [`crate::strings`] names a message
+//! and its arguments, and `merge_language` formats it in the language of the process
+//! (`DESIGN.md` §E3.6).
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::Once;
 
-use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use gpui_kit::SharedString;
-use merge_config::settings::UiLanguage;
-use unic_langid::{LanguageIdentifier, langid};
+use merge_language::Catalogues;
+pub(crate) use merge_language::{Arg, Locale, current};
 
-/// A language with a catalogue.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Locale {
-    En,
-    Es,
-    ZhCn,
-    ZhTw,
-    Ja,
-    De,
-    Fr,
-    PtBr,
-    Ru,
-    Nl,
-    Ko,
-    Pl,
-    Sv,
-    Uk,
-}
+static CATALOGUES: Catalogues = Catalogues::new(source);
 
-impl Locale {
-    pub(crate) const ALL: [Self; 14] = [
-        Self::En,
-        Self::Es,
-        Self::ZhCn,
-        Self::ZhTw,
-        Self::Ja,
-        Self::De,
-        Self::Fr,
-        Self::PtBr,
-        Self::Ru,
-        Self::Nl,
-        Self::Ko,
-        Self::Pl,
-        Self::Sv,
-        Self::Uk,
-    ];
-
-    /// The catalogue's text.
-    const fn source(self) -> &'static str {
-        match self {
-            Self::En => include_str!("../locales/en.ftl"),
-            Self::Es => include_str!("../locales/es.ftl"),
-            Self::ZhCn => include_str!("../locales/zh-CN.ftl"),
-            Self::ZhTw => include_str!("../locales/zh-TW.ftl"),
-            Self::Ja => include_str!("../locales/ja.ftl"),
-            Self::De => include_str!("../locales/de.ftl"),
-            Self::Fr => include_str!("../locales/fr.ftl"),
-            Self::PtBr => include_str!("../locales/pt-BR.ftl"),
-            Self::Ru => include_str!("../locales/ru.ftl"),
-            Self::Nl => include_str!("../locales/nl.ftl"),
-            Self::Ko => include_str!("../locales/ko.ftl"),
-            Self::Pl => include_str!("../locales/pl.ftl"),
-            Self::Sv => include_str!("../locales/sv.ftl"),
-            Self::Uk => include_str!("../locales/uk.ftl"),
-        }
-    }
-
-    /// The language whose plural rules the catalogue follows.
-    fn id(self) -> LanguageIdentifier {
-        match self {
-            Self::En => langid!("en"),
-            Self::Es => langid!("es"),
-            Self::ZhCn => langid!("zh-CN"),
-            Self::ZhTw => langid!("zh-TW"),
-            Self::Ja => langid!("ja"),
-            Self::De => langid!("de"),
-            Self::Fr => langid!("fr"),
-            Self::PtBr => langid!("pt-BR"),
-            Self::Ru => langid!("ru"),
-            Self::Nl => langid!("nl"),
-            Self::Ko => langid!("ko"),
-            Self::Pl => langid!("pl"),
-            Self::Sv => langid!("sv"),
-            Self::Uk => langid!("uk"),
-        }
-    }
-
-    /// The language's BCP 47 tag, as its catalogue's file is named.
-    const fn tag(self) -> &'static str {
-        match self {
-            Self::En => "en",
-            Self::Es => "es",
-            Self::ZhCn => "zh-CN",
-            Self::ZhTw => "zh-TW",
-            Self::Ja => "ja",
-            Self::De => "de",
-            Self::Fr => "fr",
-            Self::PtBr => "pt-BR",
-            Self::Ru => "ru",
-            Self::Nl => "nl",
-            Self::Ko => "ko",
-            Self::Pl => "pl",
-            Self::Sv => "sv",
-            Self::Uk => "uk",
-        }
-    }
-
-    /// The language tagged `tag` exactly, as gpui-component asks for it.
-    fn of_tag(tag: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|locale| locale.tag() == tag)
-    }
-
-    /// The language a setting holds; `auto` holds none.
-    const fn of_setting(setting: UiLanguage) -> Option<Self> {
-        match setting {
-            UiLanguage::Auto => None,
-            UiLanguage::En => Some(Self::En),
-            UiLanguage::Es => Some(Self::Es),
-            UiLanguage::ZhCn => Some(Self::ZhCn),
-            UiLanguage::ZhTw => Some(Self::ZhTw),
-            UiLanguage::Ja => Some(Self::Ja),
-            UiLanguage::De => Some(Self::De),
-            UiLanguage::Fr => Some(Self::Fr),
-            UiLanguage::PtBr => Some(Self::PtBr),
-            UiLanguage::Ru => Some(Self::Ru),
-            UiLanguage::Nl => Some(Self::Nl),
-            UiLanguage::Ko => Some(Self::Ko),
-            UiLanguage::Pl => Some(Self::Pl),
-            UiLanguage::Sv => Some(Self::Sv),
-            UiLanguage::Uk => Some(Self::Uk),
-        }
-    }
-
-    /// The catalogue for a system locale such as `pt-BR`, `de_DE.UTF-8` or `zh-Hant-TW`,
-    /// matched by its language subtag: every Portuguese locale reads the Brazilian catalogue.
-    /// Chinese takes its script, else its region: Hant, or Taiwan, Hong Kong or Macau
-    /// without a script, reads the traditional catalogue; the rest the simplified. None for a
-    /// language without one.
-    fn of_system(locale: &str) -> Option<Self> {
-        let tag = locale.split(['.', '@']).next()?.to_ascii_lowercase();
-        let mut subtags = tag.split(['-', '_']);
-        let language = subtags.next()?;
-        match language {
-            "en" => Some(Self::En),
-            "es" => Some(Self::Es),
-            "zh" => Some(Self::chinese(subtags)),
-            "ja" => Some(Self::Ja),
-            "de" => Some(Self::De),
-            "fr" => Some(Self::Fr),
-            "pt" => Some(Self::PtBr),
-            "ru" => Some(Self::Ru),
-            "nl" => Some(Self::Nl),
-            "ko" => Some(Self::Ko),
-            "pl" => Some(Self::Pl),
-            "sv" => Some(Self::Sv),
-            "uk" => Some(Self::Uk),
-            _ => None,
-        }
-    }
-
-    /// The Chinese catalogue for a locale's lowercase subtags after `zh`.
-    fn chinese<'a>(subtags: impl Iterator<Item = &'a str>) -> Self {
-        let mut traditional_region = false;
-        for subtag in subtags {
-            match subtag {
-                "hant" => return Self::ZhTw,
-                "hans" => return Self::ZhCn,
-                "tw" | "hk" | "mo" => traditional_region = true,
-                _ => {}
-            }
-        }
-        if traditional_region { Self::ZhTw } else { Self::ZhCn }
-    }
-
-    /// The language `setting` names; under `auto`, the system's `locale`, else English.
-    pub(crate) fn choose(setting: UiLanguage, system: Option<&str>) -> Self {
-        Self::of_setting(setting).or_else(|| system.and_then(Self::of_system)).unwrap_or(Self::En)
-    }
-
-    /// Its catalogue, parsed on first use.
-    fn bundle(self) -> &'static Bundle {
-        static BUNDLES: [OnceLock<Bundle>; Locale::ALL.len()] =
-            [const { OnceLock::new() }; Locale::ALL.len()];
-        BUNDLES[self as usize].get_or_init(|| bundle(self))
+/// The text of each catalogue.
+fn source(locale: Locale) -> &'static str {
+    match locale {
+        Locale::En => include_str!("../locales/en.ftl"),
+        Locale::Es => include_str!("../locales/es.ftl"),
+        Locale::ZhCn => include_str!("../locales/zh-CN.ftl"),
+        Locale::ZhTw => include_str!("../locales/zh-TW.ftl"),
+        Locale::Ja => include_str!("../locales/ja.ftl"),
+        Locale::De => include_str!("../locales/de.ftl"),
+        Locale::Fr => include_str!("../locales/fr.ftl"),
+        Locale::PtBr => include_str!("../locales/pt-BR.ftl"),
+        Locale::Ru => include_str!("../locales/ru.ftl"),
+        Locale::Nl => include_str!("../locales/nl.ftl"),
+        Locale::Ko => include_str!("../locales/ko.ftl"),
+        Locale::Pl => include_str!("../locales/pl.ftl"),
+        Locale::Sv => include_str!("../locales/sv.ftl"),
+        Locale::Uk => include_str!("../locales/uk.ftl"),
     }
 }
 
-type Bundle = FluentBundle<FluentResource>;
-
-/// The catalogue of `locale`. A syntax error drops only the entry it is in, so the rest of
-/// the catalogue still serves; `tests` keep every catalogue free of them.
-fn bundle(locale: Locale) -> Bundle {
-    let resource =
-        FluentResource::try_new(locale.source().to_owned()).unwrap_or_else(|(resource, errors)| {
-            tracing::error!(
-                ?locale,
-                ?errors,
-                "the catalogue has syntax errors; its other messages serve"
-            );
-            resource
-        });
-    let mut bundle = FluentBundle::new_concurrent(vec![locale.id()]);
-    // No right-to-left language yet: isolation marks would only show as stray characters.
-    bundle.set_use_isolating(false);
-    if let Err(errors) = bundle.add_resource(resource) {
-        tracing::error!(
-            ?locale,
-            ?errors,
-            "the catalogue repeats messages; the first of each serves"
-        );
-    }
-    bundle
-}
-
-/// The language of this run's windows. English until [`set_locale`].
-static LOCALE: OnceLock<Locale> = OnceLock::new();
-
-/// Fix the language of this run's windows. A run sets it once, before its first window;
-/// a second call keeps the first language.
+/// Fix the language of this process, and give the text of triad to gpui-component in it. A
+/// host can fix the language first, which then stays.
 pub(crate) fn set_locale(locale: Locale) {
-    if LOCALE.set(locale).is_ok() {
+    static COMPONENT: Once = Once::new();
+    merge_language::fix(locale);
+    COMPONENT.call_once(|| {
         gpui_kit::component::_rust_i18n_extend(&ComponentText, COMPONENT_NAMESPACE);
-        gpui_kit::component::set_locale(locale.tag());
-    } else if current() != locale {
-        tracing::warn!(?locale, kept = ?current(), "the language is already set; it stays");
-    }
-}
-
-/// The language of this run's windows.
-pub(crate) fn current() -> Locale {
-    LOCALE.get().copied().unwrap_or(Locale::En)
+        gpui_kit::component::set_locale(current().tag());
+    });
 }
 
 /// The namespace triad's text takes in gpui-component's catalogue: it asks for
@@ -272,38 +79,6 @@ impl rust_i18n::Backend for ComponentText {
     }
 }
 
-/// A value a message places in its text.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Arg<'a> {
-    Text(&'a str),
-    /// A count, which also selects the plural form.
-    Count(usize),
-}
-
-impl<'a> From<&'a str> for Arg<'a> {
-    fn from(text: &'a str) -> Self {
-        Self::Text(text)
-    }
-}
-
-impl<'a> From<&'a String> for Arg<'a> {
-    fn from(text: &'a String) -> Self {
-        Self::Text(text)
-    }
-}
-
-impl<'a> From<&'a SharedString> for Arg<'a> {
-    fn from(text: &'a SharedString) -> Self {
-        Self::Text(text)
-    }
-}
-
-impl From<usize> for Arg<'_> {
-    fn from(count: usize) -> Self {
-        Self::Count(count)
-    }
-}
-
 /// Message `id` without arguments in this run's language.
 pub(crate) fn text(id: &str) -> SharedString {
     shared(format_in(current(), id, &[]))
@@ -324,37 +99,7 @@ pub(crate) fn format(id: &str, args: &[(&str, Arg<'_>)]) -> String {
 
 /// Message `id` with `args` in `locale`, else in English, else the id itself.
 pub(crate) fn format_in(locale: Locale, id: &str, args: &[(&str, Arg<'_>)]) -> Cow<'static, str> {
-    try_format(locale, id, args)
-        .or_else(|| {
-            tracing::warn!(?locale, id, "no such message, or it failed to format; English serves");
-            try_format(Locale::En, id, args)
-        })
-        .unwrap_or_else(|| {
-            tracing::error!(id, "no English message; its id serves");
-            Cow::Owned(id.to_owned())
-        })
-}
-
-/// Message `id` in `locale`, when the catalogue has it and it formats without error.
-fn try_format(locale: Locale, id: &str, args: &[(&str, Arg<'_>)]) -> Option<Cow<'static, str>> {
-    let bundle = locale.bundle();
-    let pattern = bundle.get_message(id)?.value()?;
-    let args = (!args.is_empty()).then(|| {
-        args.iter()
-            .map(|&(name, arg)| {
-                let value = match arg {
-                    // A path, a label or a commit description: its hidden characters show
-                    // as escapes (spec §5). The catalogues hold none of their own.
-                    Arg::Text(text) => FluentValue::String(merge_core::unusual::escaped(text)),
-                    Arg::Count(count) => FluentValue::from(count),
-                };
-                (name, value)
-            })
-            .collect::<FluentArgs<'_>>()
-    });
-    let mut errors = Vec::new();
-    let text = bundle.format_pattern(pattern, args.as_ref(), &mut errors);
-    errors.is_empty().then_some(text)
+    CATALOGUES.format_in(locale, id, args)
 }
 
 /// Message `id`, with arguments as `name = value` pairs, in this run's language: a
@@ -371,9 +116,9 @@ pub(crate) use t;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
-    use fluent_syntax::ast::{Entry, Expression, InlineExpression, Pattern, PatternElement};
+    use merge_language::testing;
 
     use super::*;
 
@@ -440,107 +185,41 @@ mod tests {
             .map(|locale| match locale {
                 Locale::ZhCn => "zh-Hans".to_owned(),
                 Locale::ZhTw => "zh-Hant".to_owned(),
-                other => other.id().to_string(),
+                other => other.tag().to_owned(),
             })
             .into_iter()
             .collect();
         assert_eq!(listed, expected.iter().map(String::as_str).collect());
     }
 
-    /// Each message's variables, by id.
-    fn messages(locale: Locale) -> BTreeMap<String, BTreeSet<String>> {
-        let resource = FluentResource::try_new(locale.source().to_owned())
-            .unwrap_or_else(|(_, errors)| panic!("{locale:?} has syntax errors: {errors:?}"));
-        resource
-            .entries()
-            .filter_map(|entry| match entry {
-                Entry::Message(message) => Some((
-                    message.id.name.to_owned(),
-                    message.value.as_ref().map_or_default(variables),
-                )),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn variables(pattern: &Pattern<&str>) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        for element in &pattern.elements {
-            if let PatternElement::Placeable { expression } = element {
-                expression_variables(expression, &mut found);
-            }
-        }
-        found
-    }
-
-    fn expression_variables(expression: &Expression<&str>, found: &mut BTreeSet<String>) {
-        match expression {
-            Expression::Inline(inline) => inline_variables(inline, found),
-            Expression::Select { selector, variants } => {
-                inline_variables(selector, found);
-                for variant in variants {
-                    found.extend(variables(&variant.value));
-                }
-            }
-        }
-    }
-
-    fn inline_variables(inline: &InlineExpression<&str>, found: &mut BTreeSet<String>) {
-        match inline {
-            InlineExpression::VariableReference { id } => {
-                found.insert(id.name.to_owned());
-            }
-            InlineExpression::Placeable { expression } => expression_variables(expression, found),
-            _ => {}
-        }
-    }
+    /// The variables that are a count.
+    const COUNTS: [&str; 11] = [
+        "count",
+        "number",
+        "region",
+        "regions",
+        "line",
+        "last",
+        "kept",
+        "sides",
+        "unresolved",
+        "actual",
+        "mib",
+    ];
 
     #[test]
     fn every_catalogue_holds_the_english_messages_with_the_same_variables() {
-        let english = messages(Locale::En);
-        assert!(english.len() > 200, "the English catalogue parsed whole: {}", english.len());
-        for locale in Locale::ALL {
-            assert_eq!(messages(locale), english, "{locale:?}");
-        }
+        testing::assert_same_messages(&CATALOGUES);
     }
 
     #[test]
     fn every_catalogue_parses_into_a_bundle_without_repeats() {
-        for locale in Locale::ALL {
-            let resource = FluentResource::try_new(locale.source().to_owned()).expect("parses");
-            let mut bundle = FluentBundle::new_concurrent(vec![locale.id()]);
-            assert_eq!(bundle.add_resource(resource).err(), None, "{locale:?}");
-        }
+        testing::assert_no_repeats(&CATALOGUES);
     }
 
-    /// Every message formats in every language, given a text for each variable and the
-    /// counts that pick each plural form somewhere: 0, 1, 2, 5, 21 and 22.
     #[test]
     fn every_message_formats_in_every_language_for_every_plural_form() {
-        for locale in Locale::ALL {
-            for (id, names) in messages(locale) {
-                for count in [0, 1, 2, 5, 21, 22] {
-                    let args: Vec<(&str, Arg<'_>)> = names
-                        .iter()
-                        .map(|name| {
-                            let arg = match name.as_str() {
-                                "count" | "number" | "region" | "regions" | "line" | "last"
-                                | "kept" | "sides" | "unresolved" | "actual" | "mib" => {
-                                    Arg::Count(count)
-                                }
-                                _ => Arg::Text("x"),
-                            };
-                            (name.as_str(), arg)
-                        })
-                        .collect();
-                    let formatted = try_format(locale, &id, &args);
-                    assert!(
-                        formatted.as_deref().is_some_and(|text| !text.trim().is_empty()),
-                        "{locale:?} {id} with {count}: {formatted:?}"
-                    );
-                }
-            }
-        }
+        testing::assert_all_format(&CATALOGUES, &COUNTS);
     }
 
     /// A message that ends in a shared term reads as one sentence, as spec §7.5 quotes it.
@@ -665,33 +344,6 @@ mod tests {
         // Without its path, the German message fails to format, and so does the English.
         assert_eq!(format_in(Locale::De, "history-title", &[]), "history-title");
         assert_eq!(format_in(Locale::Fr, "no-such-message", &[]), "no-such-message");
-    }
-
-    #[test]
-    fn a_setting_names_its_language_and_auto_follows_the_system() {
-        assert_eq!(Locale::choose(UiLanguage::Ja, Some("de-DE")), Locale::Ja);
-        assert_eq!(Locale::choose(UiLanguage::En, Some("fr")), Locale::En);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("de-DE")), Locale::De);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("pt_PT.UTF-8")), Locale::PtBr);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("zh-Hant-TW")), Locale::ZhTw);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("zh_TW.UTF-8")), Locale::ZhTw);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("zh-HK")), Locale::ZhTw);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("zh-Hant")), Locale::ZhTw);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("zh-Hans-HK")), Locale::ZhCn);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("zh-SG")), Locale::ZhCn);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("zh")), Locale::ZhCn);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("ZH-cn")), Locale::ZhCn);
-        assert_eq!(Locale::choose(UiLanguage::ZhTw, Some("zh-CN")), Locale::ZhTw);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("ko-KR")), Locale::Ko);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("pl_PL.UTF-8")), Locale::Pl);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("sv-FI")), Locale::Sv);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("uk-UA")), Locale::Uk);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("ru_RU@euro")), Locale::Ru);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("nl-BE")), Locale::Nl);
-        assert_eq!(Locale::choose(UiLanguage::Nl, Some("en-GB")), Locale::Nl);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("it-IT")), Locale::En);
-        assert_eq!(Locale::choose(UiLanguage::Auto, Some("")), Locale::En);
-        assert_eq!(Locale::choose(UiLanguage::Auto, None), Locale::En);
     }
 
     #[test]

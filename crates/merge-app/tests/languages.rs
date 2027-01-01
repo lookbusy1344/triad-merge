@@ -257,6 +257,17 @@ fn the_polish_search_panel_replaces_in_polish(cx: &mut TestAppContext) {
     );
 }
 
+/// An application that opens the windows of triad can fix the language for its own text first.
+#[gpui_kit::test]
+fn the_search_panel_follows_a_language_that_the_host_fixed_first(cx: &mut TestAppContext) {
+    merge_language::fix(merge_language::Locale::Pl);
+    speak(UiLanguage::Ja);
+    assert_eq!(
+        replace_buttons(cx),
+        [Some("Zamień".to_owned()), Some("Zamień wszystko".to_owned())]
+    );
+}
+
 /// The open dialog in the run's language, rendered.
 fn open_dialog(cx: &mut TestAppContext) -> AnyWindowHandle {
     let opening = cx.update(|cx| {

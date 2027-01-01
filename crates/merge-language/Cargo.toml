@@ -1,0 +1,25 @@
+[package]
+name = "merge-language"
+description = "The language of the windows, and the format of their messages."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Checks of a full set of catalogues, for the tests of each crate that has one.
+testing = ["dep:fluent-syntax"]
+
+[dependencies]
+fluent-bundle.workspace = true
+fluent-syntax = { workspace = true, optional = true }
+# The `ui-language` setting.
+merge-config.workspace = true
+# The escapes of hidden characters in an argument.
+merge-core.workspace = true
+tracing.workspace = true
+unic-langid.workspace = true

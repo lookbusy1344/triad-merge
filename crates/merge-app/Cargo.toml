@@ -19,7 +19,6 @@ anyhow.workspace = true
 async-channel.workspace = true
 # The paths of the changes that the split and absorb windows route.
 camino.workspace = true
-fluent-bundle.workspace = true
 rust-i18n.workspace = true
 # The grammars of the languages `merge_syntax::language` names.
 gpui-kit = { workspace = true, features = [
@@ -46,6 +45,7 @@ gpui-kit = { workspace = true, features = [
 # Decodes each image that the image window shows.
 image.workspace = true
 merge-config.workspace = true
+merge-language.workspace = true
 merge-session.workspace = true
 merge-core.workspace = true
 merge-syntax.workspace = true
@@ -59,7 +59,6 @@ serde_json.workspace = true
 sys-locale.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-unic-langid.workspace = true
 # The line origin types.
 tempfile.workspace = true
 vcs.workspace = true
@@ -67,10 +66,10 @@ vcs.workspace = true
 [dev-dependencies]
 dunce.workspace = true
 lsp-types.workspace = true
-fluent-syntax.workspace = true
 tracing-subscriber.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 merge-core = { workspace = true, features = ["testing"] }
+merge-language = { workspace = true, features = ["testing"] }
 vcs = { workspace = true, features = ["testing"] }
 vcs-git = { workspace = true, features = ["testing"] }
 vcs-jj = { workspace = true, features = ["testing"] }

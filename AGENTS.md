@@ -187,6 +187,7 @@ Push only on explicit request. To push `main`, run `jj bookmark set main -r @-`,
 | `crates/merge-syntax` | Languages, tree-sitter grammars, highlight spans, syntax-aware merge boundaries. No UI |
 | `crates/merge-view` | View model. No GPUI |
 | `crates/merge-config` | Config file format, settings, key bindings. No repository |
+| `crates/merge-language` | Language of the process, format of Fluent messages, checks of catalogues. No GPUI |
 | `crates/merge-session` | Layer under both front ends: session, semantics, repository discovery, conflict loader, line origins, file I/O, recovery journal, exit codes |
 | `crates/merge-cli` | CLI library: arguments, headless modes, `inspect`, `install`. No GUI |
 | `crates/merge-app` | GPUI shell |

@@ -4,16 +4,17 @@ This file gives the layout of the code: what each crate does, its main types, an
 
 ## 1. Crates and layers
 
-triad is a Cargo workspace of thirteen crates in six layers. Layer 0 holds the shared content limits and bounded reads. Layer 1 holds the engine and the VCS contract, which know nothing of the crates above them. Layer 5 at the top holds the binaries and the library for other applications, which connect all the parts. A crate uses only crates in lower layers (`DESIGN.md` §A13.7).
+triad is a Cargo workspace of fourteen crates in six layers. Layer 0 holds the shared content limits and bounded reads. Layer 1 holds the engine and the VCS contract, which know nothing of the crates above them. Layer 5 at the top holds the binaries and the library for other applications, which connect all the parts. A crate uses only crates in lower layers (`DESIGN.md` §A13.7).
 
 | Layer | Crate | Role | Depends on |
 |---|---|---|---|
 | 5 | `triad-merge` | The binaries `triad-merge` and `triad-merge-gui`. | `merge-cli`, `merge-app`, `merge-session`, `merge-config` |
 | 5 | `triad-embed` | The library that opens the windows in the process of another GPUI application. | `merge-cli`, `merge-app`, `merge-session`, `merge-config`, `merge-core`, `merge-view` |
 | 4 | `merge-cli` | The argument parser and all forms that run without a window. No GPUI. | `merge-session`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
-| 4 | `merge-app` | The GPUI shell: windows, panes, toolbar, menus, keys. | `merge-session`, `merge-view`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
+| 4 | `merge-app` | The GPUI shell: windows, panes, toolbar, menus, keys. | `merge-session`, `merge-view`, `merge-language`, `merge-config`, `merge-syntax`, `merge-core`, `vcs`, `merge-content` |
 | 3 | `merge-session` | The layer under both front ends: semantics, repository discovery, load, save, recovery, exit codes. | `merge-config`, `merge-syntax`, `vcs-git`, `vcs-jj`, `merge-core`, `vcs`, `merge-content` |
 | 3 | `merge-view` | The view model: rows, scroll sync, navigation, status, origins. No GPUI. | `merge-syntax`, `merge-core`, `vcs` |
+| 3 | `merge-language` | The language of the process, and the format of the Fluent messages of an application. No GPUI. | `merge-config`, `merge-core` |
 | 2 | `merge-config` | The format of the config file, the settings, the key bindings. | `merge-core`, `merge-content` |
 | 2 | `merge-syntax` | Languages, tree-sitter grammars, highlight spans, syntax boundaries for the merge. | `merge-core` |
 | 2 | `vcs-git` | `Repository` over gix. | `vcs`, `merge-content` |
@@ -512,7 +513,7 @@ The top panes are rows, not editors. `pane_scroll`, `row_wrap` and `sideways` sc
 - Syntax: `syntax` and `editor_syntax` colour the top panes and editors, and parse outside the UI thread. `syntax_colours` adjusts the light theme for contrast.
 - Lookalikes: `EditorFrames` gives an editor the frames of the lines near its viewport, and names a mark in the hover. `text_frames` paints the marks of the top panes.
 - Files: `file_watch` owns the OS watcher on a background worker. It follows file symlinks: it watches each link and target directory, and updates subscriptions after a link changes. `output_watch` stamps merge output, to find changes that a different program makes. `merge_session::diff_session` tells the own writes of the diff window from other writes.
-- Text: `strings` holds each string that a window shows. Each is a Fluent message from `locales/`, formatted by `i18n`. `error_text` names each error in the language of the run. `load_error::LoadError` takes the failed background load of a window to the UI thread.
+- Text: `strings` holds each string that a window shows. Each is a Fluent message from `locales/`. `i18n` holds the catalogues, and `merge-language` formats the messages. `error_text` names each error in the language of the run. `load_error::LoadError` takes the failed background load of a window to the UI thread.
 - `keys` changes the `KeyBindings` of `merge-config` into the bindings of GPUI.
 - `choice`: the ways to fill a region from the two sides, for the right-click menu of the result pane.
 - `recovery`: the tasks that write the recovery journal of a window on the background executor. `MergeWindow` and `TreeWindow` share the `Journaled` part.

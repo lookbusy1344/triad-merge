@@ -33,6 +33,7 @@ unwrap_used = "warn"
 merge-content = { path = "crates/merge-content" }
 merge-core = { path = "crates/merge-core" }
 merge-config = { path = "crates/merge-config" }
+merge-language = { path = "crates/merge-language" }
 merge-view = { path = "crates/merge-view" }
 merge-syntax = { path = "crates/merge-syntax" }
 merge-cli = { path = "crates/merge-cli" }

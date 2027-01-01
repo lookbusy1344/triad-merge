@@ -162,6 +162,18 @@ To make the windows of the host follow it, give each length as a `Rems`:
 - `pixels(length, cx)` is that length in pixels, for a size that GPUI takes only in pixels.
 - `factor(cx)` tells how many times larger the windows are than at the default.
 
+## Show the text of the host in the same languages
+
+The crate `merge-language` lets a host use the languages of triad with its own Project Fluent catalogues.
+
+1. Put a `Catalogues` in a `static`. Its function gives the text of the catalogue for each `Locale`.
+2. Call `triad_embed::init`, which fixes the language from the `ui-language` setting.
+3. Call `format_in` with `merge_language::current()`, the ID of the message and its arguments.
+
+A message that a catalogue does not have shows in English. To fix the language before `init`, call `merge_language::fix`. The windows of triad then use that language too.
+
+In the tests of the host, the `testing` feature checks that the catalogues have the same messages and that each message formats.
+
 ## Close a window
 
 `triad_embed::close(window, cx)` does what the close button of the window does. A window with unsaved work asks the user first, and can stay open. A window whose write fails also stays open, with the reason. The callback of the request gives the end. The function gives false for a window that is not from triad, so a host can call it for each window in `cx.windows()`. Do this for `Request::resolve`, which gives no window, because it opens one for each file.
