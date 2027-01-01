@@ -126,6 +126,22 @@ The `FallbackPromptRenderer` of GPUI cuts a detail that is wider than its card. 
 
 `deny.toml` ignores the advisory for both versions. Remove the entry when `Cargo.lock` has only `zbus` 6.9.0 or later.
 
+## Linux: an empty X11 window on the software Vulkan of Mesa 23
+
+The window stays empty on X11 when the only Vulkan driver is the software renderer of Mesa 23. Ubuntu 22.04 without a GPU driver has Mesa 23.2.1. GPUI opens each X11 window with a 32-bit visual, and this driver shows nothing in such a window. `sort_adapters` in `gpui_renderer_wgpu` 0.3.0 (`src/wgpu_context.rs`) puts Vulkan before GL, also when the two are software renderers. GPUI has no setting for the order.
+
+triad has no fix. To get a window, start triad with `VK_ICD_FILENAMES=/nonexistent`, which hides Vulkan, so that GPUI uses GL. `script/linux/smoke` does this for X11. Thus the smoke test does not find this problem.
+
+The test of the AppImage catalogue runs on Ubuntu 22.04 with Xvfb. It fails on the empty window ([pull request 14962](https://github.com/AppImage/appimage.github.io/pull/14962)).
+
+A possible fix is a vendored `gpui_renderer_wgpu` with one more arm at the start of the `backend_priority` match in `sort_adapters`:
+
+```rust
+wgpu::Backend::Vulkan if info.device_type == wgpu::DeviceType::Cpu => 2,
+```
+
+GL then comes before software Vulkan, and hardware Vulkan stays first. With this change, the smoke test passes on X11 without `VK_ICD_FILENAMES`, and on Wayland. At each GPUI upgrade, examine if the release fixes the order. After a fix, remove `VK_ICD_FILENAMES` from `script/linux/smoke`.
+
 ## macOS: a mixed toggle reads as on
 
 Both locked versions of `accesskit_macos` give `accessibilityValue` as `toggled != Toggled::False` (`src/node.rs`). Thus `Toggled::Mixed` reads as 1, the same as on. VoiceOver speaks a mixed toggle as selected. triad reports off for the pick targets of an unresolved conflict and names the state in the label.

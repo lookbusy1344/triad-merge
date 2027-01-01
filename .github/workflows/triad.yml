@@ -139,7 +139,7 @@ jobs:
       - name: Name the AppImage as script/package does
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-          echo "APPIMAGE=/out/dist/triad-merge-$version-x86_64-unknown-linux-gnu.AppImage" >> "$GITHUB_ENV"
+          echo "APPIMAGE=/out/dist/triad-merge-$version-x86_64.AppImage" >> "$GITHUB_ENV"
       - name: Smoke test the AppImage on Wayland
         run: script/linux/run env APPIMAGE_EXTRACT_AND_RUN=1 "TRIAD_APP=$APPIMAGE" script/linux/smoke wayland
       - name: Smoke test the AppImage on X11

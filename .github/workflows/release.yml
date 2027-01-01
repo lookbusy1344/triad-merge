@@ -129,7 +129,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       TRIAD_LINUX_ARCH: ${{ matrix.arch }}
-      APPIMAGE: /out/dist/triad-merge-${{ needs.version.outputs.version }}-${{ matrix.arch }}-unknown-linux-gnu.AppImage
+      APPIMAGE: /out/dist/triad-merge-${{ needs.version.outputs.version }}-${{ matrix.arch }}.AppImage
     steps:
       - uses: actions/checkout@v7
       - name: Let the Linux test machine write its results

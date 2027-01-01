@@ -35,6 +35,8 @@ esac
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 readonly name=$bin-$version-$target
+# The AppImage catalogue wants no "linux" in the name: every AppImage is for Linux.
+readonly appimage=$bin-$version-$arch.AppImage
 stage=$(mktemp -d)
 
 # The packages ship $bin alone. Building triad-merge-gui too would run a second fat-LTO link
@@ -74,7 +76,7 @@ bundle "$app_dir" usr/bin usr/lib '$ORIGIN/../lib'
 ln -s "$bin".svg "$app_dir/.DirIcon"
 ln -s "usr/bin/$bin" "$app_dir/AppRun"
 ARCH=$arch /opt/appimage/squashfs-root/AppRun --no-appstream \
-    --runtime-file /opt/appimage/runtime "$app_dir" "$dist/$name.AppImage"
+    --runtime-file /opt/appimage/runtime "$app_dir" "$dist/$appimage"
 
-(cd "$dist" && sha256sum "$name".* > "$name.sha256")
+(cd "$dist" && sha256sum "$name.tar.gz" "$appimage" > "$name.sha256")
 ls -l "$dist"
