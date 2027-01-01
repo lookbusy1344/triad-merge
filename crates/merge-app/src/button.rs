@@ -3,6 +3,8 @@
 //! label, a faint 1 px edge and a grey hover, as Zed's `ButtonStyle::Outlined` draws them. Icon
 //! buttons stay ghost, as Zed's `IconButton`s are subtle (`docs/STYLE.md` § Controls).
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _};
@@ -14,7 +16,7 @@ use gpui_kit::{
 use crate::id_chip;
 
 /// Zed's `ButtonSize::Default`.
-pub(crate) const HEIGHT: Pixels = px(22.);
+pub(crate) const HEIGHT: Rems = at_base(22.);
 
 /// The key context round a button that is inside a view that binds Enter. The binding excludes
 /// it, so Enter on the button clicks the button.
@@ -56,7 +58,7 @@ pub(crate) fn default_fill(id: impl Into<ElementId>, cx: &App) -> Button {
 /// How far each segment lies over the next, so that the two share one edge.
 const SHARED_EDGE: Pixels = px(1.);
 /// The tick of the selected segment, and the room for it in the others.
-const TICK: Pixels = px(10.);
+const TICK: Rems = at_base(10.);
 
 /// One button of [`segments`], after Zed's `ToggleButtonGroup`
 /// (`crates/ui/src/components/button/toggle_button.rs`): a copy of a commit by its number, on

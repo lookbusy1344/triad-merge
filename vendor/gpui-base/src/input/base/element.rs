@@ -2291,11 +2291,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             line_number_width += FOLD_ICON_HITBOX_WIDTH
         }
 
+        let scale = super::triad_decorations::scale(window);
         (
             line_number_width
                 + Self::gutter_decorations_width(state)
-                + super::triad_decorations::inner_width(state)
-                + super::triad_decorations::edge_width(state),
+                + super::triad_decorations::inner_width(state, scale)
+                + super::triad_decorations::edge_width(state, scale),
             gap,
         )
     }
@@ -4604,6 +4605,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             )
         };
 
+        let triad_scale = super::triad_decorations::scale(window);
         let mut last_layout = LastLayout {
             visible_range,
             visible_buffer_lines,
@@ -4618,8 +4620,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             gutter_gap,
             gutter_icon_width: Self::gutter_icon_width(state, line_height),
             gutter_decorations_width: Self::gutter_decorations_width(state),
-            triad_inner_width: super::triad_decorations::inner_width(state),
-            triad_edge_width: super::triad_decorations::edge_width(state),
+            triad_inner_width: super::triad_decorations::inner_width(state, triad_scale),
+            triad_edge_width: super::triad_decorations::edge_width(state, triad_scale),
             triad_mark_column: None,
             triad_outer_mark_column: None,
             ghost_lines: None,
@@ -5131,6 +5133,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 inner_x: triad_inner_x(&last_layout, state.mode.is_folding()),
                 ghost_rows,
                 right_padding: state.editor_paddings.right,
+                scale: super::triad_decorations::scale(window),
             };
             super::triad_decorations::layout(state, &last_layout, &frame, &text_style, window)
         };
@@ -12685,6 +12688,28 @@ mod tests {
         // A 3 px strip, then a 6 px gap before the line numbers.
         assert_eq!(with, without + px(9.));
         assert_eq!(EDGE_STRIP_RESERVE, px(9.));
+    }
+
+    #[gpui::test]
+    fn the_gutter_columns_grow_with_the_rem(cx: &mut TestAppContext) {
+        let mut editor = triad_editor(cx, "one\ntwo", false, with_edge_strips(true));
+        let columns = |editor: &mut TriadEditor| {
+            editor.layout(|_, layout, input, lines| {
+                let marks = lines.mark_column.expect("a mark column");
+                let (numbers_x, _) = gutter_column(layout, true, GutterColumn::LineNumbers);
+                (marks.size.width, numbers_x - layout.gutter_origin_x, marks.right() - input.left())
+            })
+        };
+        let (marks, edge, right) = columns(&mut editor);
+        assert_eq!((marks, edge), (px(15.), px(9.)));
+        editor.cx.update(|window, cx| {
+            window.set_rem_size(px(32.));
+            window.draw(cx).clear(cx);
+        });
+        let (marks, edge, wide_right) = columns(&mut editor);
+        assert_eq!((marks, edge), (px(30.), px(18.)));
+        // The numbers between them take the larger text too.
+        assert!(wide_right > right + px(24.), "{right:?}, {wide_right:?}");
     }
 
     #[gpui::test]

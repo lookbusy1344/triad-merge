@@ -31,16 +31,22 @@ pub fn details(format: &str, width: u32, height: u32, bytes: &[u8]) -> String {
     format!("{format} · {width} × {height} · {} bytes", bytes.len())
 }
 
-fn side(title: &str, bytes: Option<Vec<u8>>) -> ImageSide {
+pub(crate) fn side(title: &str, bytes: Option<Vec<u8>>) -> ImageSide {
     ImageSide { title: title.to_owned(), bytes }
 }
 
-type Started = crate::common::Started<ImageWindow>;
+pub(crate) type Started = crate::common::Started<ImageWindow>;
 
-fn open(cx: &mut TestAppContext, left: ImageSide, right: ImageSide) -> Started {
+pub(crate) fn open(cx: &mut TestAppContext, left: ImageSide, right: ImageSide) -> Started {
     let pair = ImagePair { title: "img/a.png".to_owned(), sides: [left, right] }.decode();
     let size = gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(800.));
-    let start = ImageStart { pair, size, theme: Theme::Light, colours: DEFAULT_COLOURS };
+    let start = ImageStart {
+        pair,
+        size,
+        theme: Theme::Light,
+        colours: DEFAULT_COLOURS,
+        text: crate::common::settings().typography.size,
+    };
     crate::common::start_tool(cx, start, image_window::start)
 }
 

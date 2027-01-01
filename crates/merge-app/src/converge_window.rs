@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::scale::{self, at_base};
 use camino::Utf8PathBuf;
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::CharMarker;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -128,25 +130,29 @@ pub fn file_id(file: usize) -> ElementId {
 }
 
 /// The window's size, as the evolog window's (`docs/STYLE.md` § Window sizes).
-const WINDOW_WIDTH: Pixels = px(520.);
-const WINDOW_HEIGHT: Pixels = px(720.);
+const WINDOW_WIDTH: Rems = at_base(520.);
+const WINDOW_HEIGHT: Rems = at_base(720.);
 /// The space round the description field, and under the form.
-const FORM_INSET: Pixels = px(8.);
+const FORM_INSET: Rems = at_base(8.);
 /// The space between the open change and the change on each side of it.
-const FRAME_GAP: Pixels = px(4.);
+const FRAME_GAP: Rems = at_base(4.);
 /// The space over and under the row of a value.
-const VALUE_GAP: Pixels = px(2.);
+const VALUE_GAP: Rems = at_base(2.);
 /// The space under the reason of a proposal.
-const REASON_GAP: Pixels = px(4.);
+const REASON_GAP: Rems = at_base(4.);
 /// The column of the names of the values, with the space after them.
-const VALUE_COLUMN: Pixels = px(80.);
+const VALUE_COLUMN: Rems = at_base(80.);
 /// The most of the window's lists that the changes take. The files have the rest.
 const CHANGES_SHARE: f32 = 0.65;
 /// The lines of text that the description field shows before it scrolls. The copies under it
 /// stay in view.
 const FIELD_ROWS: usize = 6;
-/// The space over and under that text, which makes a field of one line 24 px tall, as an input.
-const FIELD_PADDING: Pixels = px(1.);
+/// The room over and under that text, which makes a field of one line as tall as an input: 24 px
+/// at the default base size.
+const FIELD_ROOM: Rems = at_base(4.);
+/// The part of that room that `gpui-component` takes at each base size: a border of 1 px and a
+/// padding of 2 px.
+const FIELD_FRAME: Pixels = px(3.);
 /// The rows of the selected change before its first copy: its form and the heading of its
 /// copies.
 const ROWS_BEFORE_COPIES: usize = 2;
@@ -295,7 +301,8 @@ pub fn start(
         tool_window::Look {
             theme: start.settings.theme,
             colours: start.settings.colours,
-            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            text: start.settings.typography.size,
+            size: gpui_kit::size(WINDOW_WIDTH.into(), WINDOW_HEIGHT.into()),
             title: Some(strings::converge_title()),
         },
         ConvergeWindow::close_requested,
@@ -1588,7 +1595,7 @@ impl ConvergeWindow {
                 pick_list::field_text(Textarea::new(&field.state).small())
                     .aria_label(strings::converge_field())
                     .readonly(self.writing())
-                    .py(FIELD_PADDING),
+                    .py((scale::pixels(FIELD_ROOM, cx) - FIELD_FRAME).max(Pixels::ZERO)),
             )
         });
         div()
@@ -1929,7 +1936,7 @@ impl Render for ConvergeWindow {
             }))
             .children(self.render_changes(cx))
             .children(empty);
-        let changes = pick_list::with_scrollbar(LIST_ID, changes, self.selection.scroll());
+        let changes = pick_list::with_scrollbar(LIST_ID, changes, self.selection.scroll(), cx);
         let this = cx.entity().downgrade();
         let bar = tool_window::Bar {
             title: strings::converge_title(),

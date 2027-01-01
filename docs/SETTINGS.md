@@ -84,7 +84,7 @@ Other keys are in the file only. For other settings in one run, point `TRIAD_CON
 
 | Key | Example | Default | Details |
 |---|---|---|---|
-| `window-size` | `window-size = 1920x1200` | `1400x900` | `WIDTHxHEIGHT` in points, each 400–16384. The size at which the merge and diff windows open. A window is never larger than the display |
+| `window-size` | `window-size = 1920x1200` | `1400x900` | `WIDTHxHEIGHT` in points, each 400–16384. The size at which the merge and diff windows open. A window is never larger than the display. It does not follow `font-size` |
 | `diff-layout` | `diff-layout = unified` | `side-by-side` | How the diff window opens: `side-by-side` or `unified` |
 | `show-base-pane` | `show-base-pane = true` | `false` | The merge window opens with the base pane |
 | `show-origin-column` | `show-origin-column = true` | `false` | The line origin column (View → Blame) shows when the origins load |
@@ -105,9 +105,9 @@ Other keys are in the file only. For other settings in one run, point `TRIAD_CON
 | Key | Example | Default | Details |
 |---|---|---|---|
 | `font` | `font = Iosevka Term` | the monospace font of the theme | The font family of the panes |
-| `font-size` | `font-size = 12` | `10` | 6–72, in points |
+| `font-size` | `font-size = 12` | `10` | 6–24, in points. The base size: the text of the panes. Each other size in the windows follows it: text, icons, buttons, rows, space and the size of the dialogs |
 | `line-height` | `line-height = 1.3` | `1.5` | 1–3. Line height as a multiple of the text size |
-| `toolbar-font-size` | `toolbar-font-size = 10` | `8.4` | 6–12, in points. The text of the toolbar, its conflict badge and its menus |
+| `toolbar-font-size` | `toolbar-font-size = 10` | 0.84 of `font-size` | 6–12, in points. A fixed size for the text of the toolbar, its conflict badge and its menus. An empty value gives the default |
 | `syntax-highlighting` | `syntax-highlighting = false` | `true` | The panes colour text by its language. The language comes from the file name, or from the `#!` line. The Syntax button changes it while a window is open |
 
 ## Colours

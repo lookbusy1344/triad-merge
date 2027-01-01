@@ -5,6 +5,8 @@
 
 use std::rc::Rc;
 
+use crate::scale::{self, at_base};
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Popover;
 use gpui_kit::component::button::Button;
@@ -14,7 +16,7 @@ use gpui_kit::{
     Action, AnyElement, AnyView, App, ClickEvent, Entity, EntityId, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _, Pixels,
     Role, SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled,
-    Window, actions, div, prelude::FluentBuilder as _, px, transparent_black,
+    Window, actions, div, prelude::FluentBuilder as _, transparent_black,
 };
 
 use crate::elevation::{self, Elevation};
@@ -24,16 +26,16 @@ actions!(triad_menu_button, [SelectNext, SelectPrevious, Activate]);
 /// The key context of an open menu.
 const CONTEXT: &str = "TriadSplitMenu";
 /// A menu row (`docs/STYLE.md`).
-const ROW_HEIGHT: Pixels = px(20.);
+const ROW_HEIGHT: Rems = at_base(20.);
 /// The slot of a toggling row's tick: a 12 px icon.
-const CHECK_WIDTH: Pixels = px(12.);
+const CHECK_WIDTH: Rems = at_base(12.);
 /// The gap between the trigger and the menu.
-const MENU_OFFSET: Pixels = px(2.);
+const MENU_OFFSET: Rems = at_base(2.);
 /// The space between the menu's edge and its rows.
-const INSET: Pixels = px(4.);
+const INSET: Rems = at_base(4.);
 
 /// The text of a right-click menu: dialog and menu text (`docs/STYLE.md`).
-pub(crate) const MENU_TEXT_SIZE: Pixels = px(12.);
+pub(crate) const MENU_TEXT_SIZE: Rems = at_base(12.);
 
 /// An open menu; its rows' ids are their positions. Also used by tests.
 pub const POPUP_MENU_ID: &str = "popup-menu";
@@ -136,10 +138,15 @@ fn menu_state(id: &str, window: &mut Window, cx: &mut App) -> (Entity<Option<usi
 
 /// The popover of the menu named `id`, under its trigger, which clears the selection as it
 /// opens and closes.
-fn menu_popover(id: &str, selected: &Entity<Option<usize>>, focus: &FocusHandle) -> Popover {
+fn menu_popover(
+    id: &str,
+    selected: &Entity<Option<usize>>,
+    focus: &FocusHandle,
+    cx: &App,
+) -> Popover {
     Popover::new(SharedString::from(format!("{id}-popover")))
         .anchor(gpui_kit::Anchor::TopLeft)
-        .offset(MENU_OFFSET)
+        .offset(scale::pixels(MENU_OFFSET, cx))
         .track_focus(focus)
         .on_open_change({
             let selected = selected.clone();
@@ -179,14 +186,14 @@ impl gpui_kit::RenderOnce for RightClickMenu {
         let menu = Menu {
             label: self.label,
             key_context: CONTEXT,
-            text_size: MENU_TEXT_SIZE,
+            text_size: scale::pixels(MENU_TEXT_SIZE, cx),
             items: self.items,
             selected: selected.clone(),
             focus: focus.clone(),
             view: window.current_view(),
         };
         let trigger = self.trigger;
-        menu_popover(&self.id, &selected, &focus)
+        menu_popover(&self.id, &selected, &focus, cx)
             .mouse_button(MouseButton::Right)
             .trigger_with(move |_, _, _| trigger)
             .content(move |_, window, cx| menu.render(cx.entity(), window, cx))
@@ -197,7 +204,7 @@ impl gpui_kit::RenderOnce for MenuButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (selected, focus) = menu_state(self.id, window, cx);
         let view = window.current_view();
-        let popover = menu_popover(self.id, &selected, &focus).trigger_with({
+        let popover = menu_popover(self.id, &selected, &focus, cx).trigger_with({
             let (id, trigger, tooltip) = (self.id, self.trigger, self.tooltip);
             move |open, _, _| {
                 let trigger = trigger.open(open);
@@ -278,7 +285,7 @@ impl Menu {
         let theme = cx.theme();
         let (accent, accent_text) = (theme.accent, theme.accent_foreground);
         // Inside the menu's large radius, less the inset (`docs/STYLE.md` § Controls).
-        let row_radius = theme.radius_lg - INSET;
+        let row_radius = theme.radius_lg - scale::pixels(INSET, cx);
         let rows = items.iter().enumerate().map(|(ix, item)| {
             let key = match &item.run {
                 Run::Action(action) => {
@@ -339,6 +346,8 @@ mod tests {
 
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AnyView, AppContext as _, Context, Render, TestAppContext};
+
+    use gpui_kit::px;
 
     use super::*;
 

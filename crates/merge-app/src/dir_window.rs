@@ -9,10 +9,12 @@
 use merge_core::unusual::escaped;
 use std::path::{Path, PathBuf};
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, IntoElement,
-    ParentElement as _, Pixels, Render, Window, px,
+    ParentElement as _, Render, Window,
 };
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
@@ -50,8 +52,8 @@ pub fn file_id(file: usize) -> ElementId {
 }
 
 /// The window's size: a list beside the diff window, not over it.
-const WINDOW_WIDTH: Pixels = px(520.);
-const WINDOW_HEIGHT: Pixels = px(560.);
+const WINDOW_WIDTH: Rems = at_base(520.);
+const WINDOW_HEIGHT: Rems = at_base(560.);
 
 /// What the directory window lists.
 pub enum Source {
@@ -123,7 +125,8 @@ pub fn start(start: DirStart, finish: Finish, cx: &mut App) -> Opening<DirWindow
         tool_window::Look {
             theme: start.settings.theme,
             colours: start.settings.colours,
-            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            text: start.settings.typography.size,
+            size: gpui_kit::size(WINDOW_WIDTH.into(), WINDOW_HEIGHT.into()),
             title: Some(title.clone()),
         },
         |this: &mut DirWindow, _, cx| this.close_requested(cx),
@@ -735,6 +738,7 @@ impl Render for DirWindow {
                     .children(self.render_files(cx))
                     .children(empty),
                 self.selection.scroll(),
+                cx,
             )),
         );
         notice::over(

@@ -5,7 +5,9 @@
 //! that ↑ and ↓ move and Enter opens.
 
 use crate::id_chip::{Named, ShortId, chip_id, copyable, id_chip};
+use crate::scale::{self, at_base};
 use crate::{button, strings};
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{ObservedElement, Scrollbar, ScrollbarMode};
 use gpui_kit::component::list::ListItem;
@@ -24,17 +26,17 @@ actions!(triad_pick_list, [SelectNext, SelectPrevious, Activate, Leave]);
 /// The key context of a focused list.
 pub(crate) const CONTEXT: &str = "TriadPickList";
 /// A list row (`docs/STYLE.md`).
-pub(crate) const ROW_HEIGHT: Pixels = px(24.);
+pub(crate) const ROW_HEIGHT: Rems = at_base(24.);
 
 /// The height of a row that holds a text field: the 24 px field with 4 px over and under it.
-const FIELD_ROW_HEIGHT: Pixels = px(32.);
+const FIELD_ROW_HEIGHT: Rems = at_base(32.);
 /// A row's side padding (`docs/STYLE.md`).
-pub(crate) const ROW_PADDING: Pixels = px(8.);
+pub(crate) const ROW_PADDING: Rems = at_base(8.);
 /// The scrollbar of a list, from the edge of the list to the text of its rows: the inset of
 /// the list and the padding of a row.
-const BAR_WIDTH: Pixels = px(12.);
+const BAR_WIDTH: Rems = at_base(12.);
 /// The space either side of a mark.
-const MARK_PADDING: Pixels = px(4.);
+const MARK_PADDING: Rems = at_base(4.);
 /// The band behind a mark: lime, as the owner chose for jj's `@`, Tailwind's lime-400
 /// (`#a3e635`) at a strength that keeps the text readable in both themes. The theme has no
 /// lime.
@@ -44,7 +46,7 @@ const SELECTED_STRENGTH: f32 = 0.5;
 /// The share of `muted_foreground` in muted text on that fill, over `foreground`.
 const SELECTED_MUTED: f32 = 0.6;
 /// The stripe at the left of a commit's card, in the colour of the commit.
-const CARD_STRIPE: Pixels = px(3.);
+const CARD_STRIPE: Rems = at_base(3.);
 /// The outline of the chosen row.
 const CHOSEN_OUTLINE: Pixels = px(1.);
 /// The theme's share of that outline's colour; the rest is the text's, since the light
@@ -55,9 +57,9 @@ const CHOICE_GROUP: &str = "pick-list-choice";
 /// The share of the text colour in a hovered choice's edge, over `border`: a darker grey.
 const HOVER_EDGE_DARKNESS: f32 = 0.35;
 /// The extra left padding of a row under a heading, as Zed's `ListItem` indents a level.
-const INDENT: Pixels = px(12.);
+const INDENT: Rems = at_base(12.);
 /// The space between the list's edge and its rows, so a selected row's corners show.
-pub(crate) const LIST_INSET: Pixels = px(4.);
+pub(crate) const LIST_INSET: Rems = at_base(4.);
 /// The share of the muted colour in the file name of a quiet path, over the text colour. Thus
 /// the name stands apart from its directory.
 const QUIET_NAME_MUTED: f32 = 0.5;
@@ -516,7 +518,7 @@ pub(crate) fn marked(mark: &SharedString, theme: &Theme) -> Div {
 }
 
 /// The least width of a chip that holds a number, so that the chips of one digit are equal.
-const NUMBER_WIDTH: Pixels = px(20.);
+const NUMBER_WIDTH: Rems = at_base(20.);
 
 /// The number of a commit on a chip filled with `fill`.
 fn commit_chip(number: &SharedString, fill: Hsla, theme: &Theme) -> Div {
@@ -782,11 +784,13 @@ pub(crate) fn with_scrollbar(
     id: &'static str,
     list: impl IntoElement,
     scroll: &ScrollHandle,
+    cx: &App,
 ) -> Div {
+    let width = scale::pixels(BAR_WIDTH, cx);
     let bar = Scrollbar::vertical(scroll)
         .id(SharedString::from(format!("{id}-scrollbar")))
         .mode(ScrollbarMode::Always)
-        .styles(|styles| styles.track(|track| track.width(BAR_WIDTH)));
+        .styles(|styles| styles.track(|track| track.width(width)));
     div().relative().flex().flex_1().min_w_0().min_h_0().child(list).child(bar)
 }
 
@@ -809,7 +813,7 @@ pub(crate) fn note(
 }
 
 /// A line of the text of a description field.
-const FIELD_LINE: Pixels = px(16.);
+const FIELD_LINE: Rems = at_base(16.);
 
 /// A description `field` with the text of the lists round it: 12 px on 16 px lines.
 /// gpui-component gives a small field 14 px text.
@@ -851,7 +855,7 @@ mod tests {
             assert_eq!(chip.style().background, Some(fill.into()));
             assert_eq!(chip.style().text.color, Some(cx.theme().foreground));
             // A `1` is narrower than a `2`, and the fields after the chips align.
-            assert_eq!(chip.style().min_size.width, Some(px(20.).into()));
+            assert_eq!(chip.style().min_size.width, Some(gpui_kit::rems(1.25).into()));
         });
     }
 

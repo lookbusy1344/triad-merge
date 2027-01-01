@@ -150,7 +150,17 @@ A window of the host can have the title bar and the toolbar of the merge window:
 - `toolbar` puts the mark and the groups of buttons on one line.
 - `window_top` puts the toolbar into the title bar. If the host gives a menu bar, as on Linux and Windows, the title bar holds the mark and the menus, and the toolbar is below it.
 
-Open the window with `TitleBar::window_options()` of `gpui-component`. The `toolbar-font-size` setting gives the text size of the labels.
+Open the window with `TitleBar::window_options()` of `gpui-component`, and with `triad_embed::titlebar_options(cx)` as its title bar, which puts the traffic lights of macOS in the middle of a larger bar. The `toolbar-font-size` setting gives the text size of the labels.
+
+## Follow the base size
+
+The `font-size` setting is the base of each size in the windows of triad (`STYLE.md` § Scale). `init` puts it into the theme of `gpui-component` as the rem, in the two modes, so the windows of the host get it too. Call `init` after the host sets its theme, because a new theme config brings its own size.
+
+To make the windows of the host follow it, give each length as a `Rems`:
+
+- `at_base(24.)` is a length that is 24 px at the default base size.
+- `pixels(length, cx)` is that length in pixels, for a size that GPUI takes only in pixels.
+- `factor(cx)` tells how many times larger the windows are than at the default.
 
 ## Close a window
 

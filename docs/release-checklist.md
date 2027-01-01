@@ -14,6 +14,8 @@ On macOS, open a tool window in these conditions:
 
 The title bar and the content must agree with the setting. The test platform of GPUI has no title bar, so no test covers it.
 
+Run `script/test-scales`. It opens each window at base sizes from 6 to 24 points. Then set `font-size = 6` and `font-size = 24`, and look at the merge, diff and split windows at each size: the tests measure the elements, and not the icons and the text in them.
+
 Check whitespace symbols and unusual characters in chrome and editor panes, masked bidirectional controls included (`DESIGN.md` §A6.8, §A6.10). Let native speakers review translations, and macOS dialogs and menus in languages other than English. Check the CJK font fallback on Linux and Windows (§E3.6).
 
 The owner postponed the spoken VoiceOver checks and the work that follows from them (`PLAN.md` part J).

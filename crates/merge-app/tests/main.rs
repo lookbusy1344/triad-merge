@@ -47,6 +47,7 @@ mod resolve_queue;
 mod ruler;
 mod save;
 mod save_copy;
+mod scales;
 mod scroll;
 mod scrollbars;
 mod selection;

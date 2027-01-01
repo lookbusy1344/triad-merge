@@ -10,6 +10,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
@@ -56,7 +58,7 @@ pub fn shown_id(side: usize) -> ElementId {
 }
 
 /// The space round an image in its pane, the side space of the header.
-const IMAGE_INSET: Pixels = SIDE;
+const IMAGE_INSET: Rems = SIDE;
 /// The side of a checkerboard square: half of Zed's `BASE_SQUARE_SIZE`, because Zed
 /// zooms its images and this window shows them at their own size or smaller.
 const CHECKER_SQUARE: f32 = 16.;
@@ -65,7 +67,7 @@ const IMAGE_BORDER: Pixels = px(1.);
 /// The border between the panes, as in the diff window.
 const PANE_DIVIDER: Pixels = px(1.);
 /// The space between a pane heading's title and its details, as in the diff window.
-const HEADING_GAP: Pixels = px(8.);
+const HEADING_GAP: Rems = at_base(8.);
 
 /// The largest width or height the window draws: the smallest texture size the renderers
 /// of GPUI support on every platform (`DESIGN.md` §A6.12).
@@ -110,6 +112,8 @@ pub struct ImageStart {
     pub size: Size<Pixels>,
     pub theme: Theme,
     pub colours: Colours,
+    /// The base size: the text of the panes.
+    pub text: Pixels,
 }
 
 /// What a pane shows.
@@ -226,7 +230,7 @@ pub struct ImageWindow {
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(start: ImageStart, finish: Finish, cx: &mut App) -> Opening<ImageWindow> {
-    let ImageStart { pair: DecodedPair { title, panes }, size: window_size, theme, colours } =
+    let ImageStart { pair: DecodedPair { title, panes }, size: window_size, theme, colours, text } =
         start;
     let title = strings::visible(&title.into());
     let panes = panes.map(|(title, shown)| Pane {
@@ -235,7 +239,13 @@ pub fn start(start: ImageStart, finish: Finish, cx: &mut App) -> Opening<ImageWi
         room: Rc::default(),
     });
     tool_window::open(
-        tool_window::Look { theme, colours, size: window_size, title: Some(title.clone()) },
+        tool_window::Look {
+            theme,
+            colours,
+            text,
+            size: window_size.map(Into::into),
+            title: Some(title.clone()),
+        },
         |this: &mut ImageWindow, _, cx| this.close_requested(cx),
         &finish.clone(),
         cx,
@@ -265,6 +275,7 @@ pub(crate) fn open(
         size: settings.window_size,
         theme: settings.theme,
         colours: settings.colours,
+        text: settings.typography.size,
     };
     start(start_with, finish, cx)
 }

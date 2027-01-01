@@ -23,7 +23,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::scale::{self, at_base};
 use camino::Utf8PathBuf;
+use gpui_kit::AbsoluteLength;
+use gpui_kit::Rems;
 use gpui_kit::base::ScrollbarMode;
 use gpui_kit::base::input::{GutterMark, GutterMarkColumn, InputHighlighterFactory, SpacerNote};
 use gpui_kit::component::input::{
@@ -109,9 +112,9 @@ pub use resolving::{
 
 /// How long edits must pause before the regions are recomputed (spec §4.6).
 pub const DIFF_DEBOUNCE: Duration = Duration::from_millis(100);
-const COPY_BUTTON_WIDTH: Pixels = px(14.);
+const COPY_BUTTON_WIDTH: Rems = at_base(14.);
 /// The copy buttons' column between the panes: one button each way.
-const GUTTER_WIDTH: Pixels = px(28.);
+const GUTTER_WIDTH: Rems = at_base(28.);
 /// The line between two read-only panes, which have no copy buttons.
 const READ_ONLY_GUTTER_WIDTH: Pixels = px(1.);
 /// Changed regions show in one colour on both sides (spec §5).
@@ -737,7 +740,7 @@ pub fn open(
     finish: Finish,
     cx: &mut App,
 ) -> Opening<DiffWindow> {
-    crate::apply_theme(settings.theme, &settings.colours, cx);
+    crate::apply_theme(settings.theme, &settings.colours, settings.typography.size, cx);
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options(cx)
@@ -2874,7 +2877,11 @@ impl DiffWindow {
             .id(DIFF_GUTTER_ID)
             .test_support()
             .relative()
-            .w(if is_read_only { READ_ONLY_GUTTER_WIDTH } else { GUTTER_WIDTH })
+            .w(if is_read_only {
+                READ_ONLY_GUTTER_WIDTH.into()
+            } else {
+                AbsoluteLength::from(GUTTER_WIDTH)
+            })
             .h_full()
             .flex_none()
             .overflow_hidden()
@@ -2888,7 +2895,7 @@ impl DiffWindow {
                     .top_0()
                     .left_0()
                     .w_full()
-                    .h(heading_height(self.typography.size))
+                    .h(heading_height(self.typography.size, cx))
                     .bg(heading),
             )
             .child(
@@ -2999,7 +3006,7 @@ impl DiffWindow {
                 }));
                 gpui_kit::anchored()
                     .anchor(gpui_kit::Anchor::TopRight)
-                    .position(point(bounds.right() - MOVE_PILL_INSET, top))
+                    .position(point(bounds.right() - scale::pixels(MOVE_PILL_INSET, cx), top))
                     .child(pill)
                     .into_any_element()
             })
@@ -3053,6 +3060,7 @@ impl DiffWindow {
                             .font_family(self.typography.editor_font(cx.theme()))
                             .text_size(self.typography.size)
                             .line_height(gpui_kit::relative(self.typography.spacing))
+                            .gutter_style(crate::gutter_style())
                             .bordered(false)
                             .h(gpui_kit::relative(1.))
                             .when_some(menu, |editor, menu| {
@@ -3436,6 +3444,7 @@ impl DiffWindow {
                     .font_family(self.typography.editor_font(cx.theme()))
                     .text_size(self.typography.size)
                     .line_height(gpui_kit::relative(self.typography.spacing))
+                    .gutter_style(crate::gutter_style())
                     .bordered(false)
                     .h(gpui_kit::relative(1.)),
             )

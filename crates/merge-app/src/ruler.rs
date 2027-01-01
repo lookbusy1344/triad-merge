@@ -7,6 +7,8 @@ use merge_core::index::RegionIx;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{
     App, Bounds, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
@@ -20,11 +22,11 @@ use crate::scrollbars::Feed;
 use crate::tones::Tones;
 
 /// The strip's width.
-pub(crate) const RULER_WIDTH_PX: f32 = 12.;
+const RULER_WIDTH: Rems = at_base(12.);
 /// The shortest a mark paints, so a one-line region shows in a long file.
-pub(crate) const RULER_MIN_MARK_PX: f32 = 2.;
+const RULER_MIN_MARK: Rems = at_base(2.);
 /// The shortest the thumb paints, so a long file leaves it something to grab.
-const MIN_THUMB_PX: f32 = 16.;
+const MIN_THUMB: Rems = at_base(16.);
 /// How much of the foreground the thumb takes.
 const THUMB_OPACITY: f32 = 0.18;
 /// How much of the foreground the thumb takes while dragged.
@@ -34,7 +36,7 @@ const RESOLVED_SHARE: f32 = 0.5;
 /// How much of its tone a change's mark takes, so conflicts, at full strength, stand out.
 const SOFT_MARK: f32 = 0.6;
 /// The conflict-tone outline round a duplicate's mark, on each side (spec §5).
-const DUPLICATE_OUTLINE: Pixels = px(2.);
+const DUPLICATE_OUTLINE: Rems = at_base(2.);
 
 /// What a click on the strip asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,12 +118,13 @@ pub(crate) fn strip(
             };
             let height = f32::from(bounds.size.height);
             let y = f32::from(event.position.y - bounds.origin.y);
-            let mark = mark_at(&marks, y, total, height, RULER_MIN_MARK_PX).map(Click::Region);
+            let least = drawn(RULER_MIN_MARK, window);
+            let mark = mark_at(&marks, y, total, height, least).map(Click::Region);
             let Some(scrolled) = feed.scrolled() else {
                 on_click(mark.unwrap_or(Click::Line(line_at(y, total, height))), window, cx);
                 return;
             };
-            let held = thumb(scrolled, height, MIN_THUMB_PX);
+            let held = thumb(scrolled, height, drawn(MIN_THUMB, window));
             if held.contains(&y) {
                 let at = y - held.start;
                 let from = event.position.y;
@@ -143,7 +146,7 @@ pub(crate) fn strip(
         .id(id)
         .test_support()
         .flex_none()
-        .w(px(RULER_WIDTH_PX))
+        .w(RULER_WIDTH)
         .h_full()
         .on_mouse_down(MouseButton::Left, press)
         .child(
@@ -155,7 +158,8 @@ pub(crate) fn strip(
                 move |bounds, (), window, _| {
                     let height = f32::from(bounds.size.height);
                     let scrolled = feed.scrolled();
-                    let held = scrolled.map(|scrolled| thumb(scrolled, height, MIN_THUMB_PX));
+                    let least = drawn(MIN_THUMB, window);
+                    let held = scrolled.map(|scrolled| thumb(scrolled, height, least));
                     let dragged = dragging.0.get().is_some();
                     let colouring = Colouring { tones: &tones, tints: &tints };
                     paint(window, bounds, &marks, total, held, dragged, colouring, foreground);
@@ -170,14 +174,12 @@ pub(crate) fn strip(
                                 dragging.0.set(None);
                                 return;
                             }
-                            let Some(scrolled) = scrolled else {
-                                return;
-                            };
+                            let Some(scrolled) = scrolled else { return };
                             grab.moved |= event.position.y != grab.from;
                             dragging.0.set(Some(grab));
                             if grab.moved {
                                 let y = f32::from(event.position.y - bounds.origin.y);
-                                let top = drag_offset(y - grab.at, scrolled, height, MIN_THUMB_PX);
+                                let top = drag_offset(y - grab.at, scrolled, height, least);
                                 on_scroll(top, window, cx);
                             }
                         }
@@ -229,6 +231,11 @@ fn colours(style: Style, Colouring { tones, tints }: Colouring<'_>) -> (Hsla, Op
     }
 }
 
+/// `length` in the pixels of `window`, as the calculations of the marks take it.
+fn drawn(length: Rems, window: &Window) -> f32 {
+    f32::from(length.to_pixels(window.rem_size()))
+}
+
 #[expect(clippy::too_many_arguments, reason = "the strip's parts, borrowed for one paint")]
 fn paint(
     window: &mut Window,
@@ -248,7 +255,7 @@ fn paint(
             size(wide, px(to - from)),
         )
     };
-    for run in painted(marks, total, height, RULER_MIN_MARK_PX) {
+    for run in painted(marks, total, height, drawn(RULER_MIN_MARK, window)) {
         let (from, to) = (run.px.start, run.px.end);
         let (whole, part) = colours(run.style, colouring);
         match (run.style, part) {
@@ -260,14 +267,10 @@ fn paint(
             (Style::Duplicate(_), Some(part)) => {
                 window.paint_quad(fill(band(from, to, px(0.), width), whole));
                 // A mark too short for an outline above and below shows the outline alone.
-                let inset = f32::from(DUPLICATE_OUTLINE);
+                let outline = DUPLICATE_OUTLINE.to_pixels(window.rem_size());
+                let inset = f32::from(outline);
                 if to - from > inset + inset {
-                    let inner = band(
-                        from + inset,
-                        to - inset,
-                        DUPLICATE_OUTLINE,
-                        width - DUPLICATE_OUTLINE - DUPLICATE_OUTLINE,
-                    );
+                    let inner = band(from + inset, to - inset, outline, width - outline - outline);
                     window.paint_quad(fill(inner, part));
                 }
             }

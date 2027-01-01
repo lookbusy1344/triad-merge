@@ -3,7 +3,7 @@
 //! lines, or into another commit or `@` by a click, a key or a menu, and Done writes the
 //! choices.
 
-mod jj_repo {
+pub(crate) mod jj_repo {
 
     use crate::common::tool_window::{
         BUTTON_HEIGHT, BUTTONS_RIGHT, ROW_HEIGHT, assert_refresh, assert_route_column, assert_title,
@@ -36,7 +36,7 @@ mod jj_repo {
 
     /// `one` writes `a.txt`, `two` on it writes `b.txt`; the working copy sits on `two`,
     /// checked out to disk, with one line of each file changed.
-    fn stack() -> (Fixture, Committed, Committed) {
+    pub(crate) fn stack() -> (Fixture, Committed, Committed) {
         let fixture = Fixture::new();
         let one = fixture.commit_on(&[], "one", &[("a.txt", A_BEFORE)]);
         let two = fixture.commit_merged(&[&one], "two", &[("b.txt", B_BEFORE)]);
@@ -47,12 +47,12 @@ mod jj_repo {
         (fixture, one, two)
     }
 
-    type Started = crate::common::Started<AbsorbWindow>;
+    pub(crate) type Started = crate::common::Started<AbsorbWindow>;
 
     /// The absorb window at `fixture`'s root over every path, recording the codes it exits
     /// with, once its list and first file have landed.
-    fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
-        start_with(cx, fixture, WindowSettings::default())
+    pub(crate) fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
+        start_with(cx, fixture, crate::common::settings())
     }
 
     /// [`start`] with `settings`.

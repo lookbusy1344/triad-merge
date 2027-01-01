@@ -7,10 +7,12 @@
 
 use std::path::PathBuf;
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, WeakEntity, Window, px,
+    IntoElement, ParentElement as _, Render, SharedString, WeakEntity, Window,
 };
 use merge_core::document::MergeOptions;
 use merge_session::jj_native::{Origin, Rewrite, StackCommit, StackPath, Stacked};
@@ -49,8 +51,8 @@ pub fn path_id(commit: usize, path: usize) -> ElementId {
 }
 
 /// The window's size: a list beside the merge window, not over it.
-const WINDOW_WIDTH: Pixels = px(420.);
-const WINDOW_HEIGHT: Pixels = px(560.);
+const WINDOW_WIDTH: Rems = at_base(420.);
+const WINDOW_HEIGHT: Rems = at_base(560.);
 
 /// What the stack window opens with: the revset, the merge options its merge windows take,
 /// the settings they open with, and the user's jj config.
@@ -111,7 +113,8 @@ pub fn start(start: StackStart, finish: Finish, cx: &mut App) -> Opening<StackWi
         tool_window::Look {
             theme: start.settings.theme,
             colours: start.settings.colours,
-            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            text: start.settings.typography.size,
+            size: gpui_kit::size(WINDOW_WIDTH.into(), WINDOW_HEIGHT.into()),
             title: Some(title),
         },
         |this: &mut StackWindow, _, cx| this.close_requested(cx),
@@ -491,6 +494,7 @@ impl Render for StackWindow {
                     .children(self.render_commits(cx))
                     .children(empty),
                 self.selection.scroll(),
+                cx,
             )),
         )
         .children(self.render_preview(cx));

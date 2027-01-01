@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# test-scales — check each window at base sizes from 6 to 24 points (docs/STYLE.md § Scale).
+#
+# The `default`, `quick` and `ci` profiles of nextest leave these tests out. Run them before a
+# release, and after a change to a size or to gpui-kit.
+#
+# Usage: script/test-scales [nextest arguments]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo nextest run --workspace --no-run
+cargo nextest run --workspace --profile scales --no-fail-fast "$@"

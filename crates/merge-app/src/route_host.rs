@@ -3,11 +3,13 @@
 //! commits. Each host keeps what only it has: its request, its targets before the new
 //! commits, and its own buttons and footer.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, PromptButton, PromptLevel,
-    Render, ScrollHandle, SharedString, Stateful, Styled as _, Subscription, Window, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, PromptButton, PromptLevel, Render,
+    ScrollHandle, SharedString, Stateful, Styled as _, Subscription, Window, div,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -34,8 +36,8 @@ use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, Finish, ignore_closed_view, strings, tooltip};
 
 /// The size of a routing window: the file list, two panes of the diff window and the commits.
-const WINDOW_WIDTH: Pixels = px(1280.);
-const WINDOW_HEIGHT: Pixels = px(800.);
+const WINDOW_WIDTH: Rems = at_base(1280.);
+const WINDOW_HEIGHT: Rems = at_base(800.);
 
 /// The title of the left pane when no parent is named: the parents of `@`.
 pub(crate) const PARENTS_TITLE: &str = "@-";
@@ -453,7 +455,8 @@ pub(crate) fn open<V: Render>(
         tool_window::Look {
             theme: settings.theme,
             colours: settings.colours,
-            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            text: settings.typography.size,
+            size: gpui_kit::size(WINDOW_WIDTH.into(), WINDOW_HEIGHT.into()),
             title: Some(title),
         },
         close,
@@ -999,6 +1002,8 @@ pub(crate) fn result_footer(
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{Pixels, px};
+
     use super::*;
 
     use crate::i18n::{Arg, Locale, format_in};

@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::scale::{self, at_base};
+use gpui_kit::Rems;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::base::input::{LineLabel, LineLabels};
 use gpui_kit::component::{ActiveTheme as _, v_flex};
@@ -26,9 +28,9 @@ use crate::pick_list::marked;
 use crate::strings;
 
 /// The space between the line numbers and the chips (`docs/STYLE.md` § Gutter order).
-const CHIP_GAP: Pixels = px(8.);
+const CHIP_GAP: Rems = at_base(8.);
 /// The space between the chips and the marks after them.
-const CHIP_END_GAP: Pixels = px(4.);
+const CHIP_END_GAP: Rems = at_base(4.);
 /// The characters of a short ID (spec §6.5).
 const ID_CHARACTERS: usize = 8;
 /// A chip's height, relative to its text size.
@@ -38,7 +40,7 @@ const CHIP_ROW_INSET: Pixels = px(1.);
 /// The width of the line that joins the lines of a run, and of its foot (`docs/STYLE.md`
 /// § Controls).
 const LINE_WIDTH: Pixels = px(1.);
-const FOOT_WIDTH: Pixels = px(7.);
+const FOOT_WIDTH: Rems = at_base(7.);
 
 /// The sizes of the origin column in a window's text size.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,7 +55,10 @@ impl ColumnSize {
     /// of `characters` and the gaps around it.
     fn new(characters: usize, pane_text: Pixels, cx: &App) -> Self {
         let text = pane_text * crate::window::CHIP_TEXT_SCALE;
-        Self { width: CHIP_GAP + chip_width(characters, text, cx) + CHIP_END_GAP, text }
+        Self {
+            width: scale::pixels(CHIP_GAP + CHIP_END_GAP, cx) + chip_width(characters, text, cx),
+            text,
+        }
     }
 }
 

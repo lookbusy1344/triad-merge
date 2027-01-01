@@ -3,7 +3,7 @@
 //! working-copy file, a refresh
 //! after the diff window closes, and the exit code.
 
-mod jj_repo {
+pub(crate) mod jj_repo {
 
     use crate::common::tool_window::{
         FIRST_ROW, Kind, LIST_INSET, ROW_HEIGHT, assert_frame, assert_refresh,
@@ -32,7 +32,7 @@ mod jj_repo {
 
     /// A working copy on disk whose `a.txt` was snapshotted as `1\n`, then as `2\n`. Gives
     /// the two snapshots' operations, oldest first.
-    fn edited() -> (Fixture, [String; 2]) {
+    pub(crate) fn edited() -> (Fixture, [String; 2]) {
         let fixture = Fixture::new();
         fixture.check_out_to_disk();
         let ops = [&b"1\n"[..], b"2\n"].map(|bytes| {
@@ -44,17 +44,21 @@ mod jj_repo {
         (fixture, ops)
     }
 
-    type Started = crate::common::Started<HistoryWindow>;
+    pub(crate) type Started = crate::common::Started<HistoryWindow>;
 
     /// The history window on `a.txt` at `fixture`'s root, recording the codes it exits with,
     /// once its list has landed.
-    fn start(cx: &mut TestAppContext, fixture: &Fixture, limit: Option<usize>) -> Started {
+    pub(crate) fn start(
+        cx: &mut TestAppContext,
+        fixture: &Fixture,
+        limit: Option<usize>,
+    ) -> Started {
         let start = HistoryStart {
             cwd: fixture.root().as_std_path().to_owned(),
             path: "a.txt".into(),
             limit,
             listed: None,
-            settings: WindowSettings::default(),
+            settings: crate::common::settings(),
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
             watch: false,
         };

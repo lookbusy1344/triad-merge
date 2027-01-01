@@ -297,7 +297,13 @@ fn load_edit(
         Some((_, target)) if target.whole() => {
             let title = merge_session::edit::title(edit, &cwd)
                 .unwrap_or_else(|| target.output().display().to_string());
-            let start = WholeStart { title, target, theme: base.theme, colours: base.colours };
+            let start = WholeStart {
+                title,
+                target,
+                theme: base.theme,
+                colours: base.colours,
+                text: base.typography.size,
+            };
             window(move |outlet, cx| whole_window::start(start, outlet.finish, cx))
         }
         Some((doc, target)) => {
@@ -1077,7 +1083,7 @@ fn window_settings(stored: &Stored) -> WindowSettings {
         typography: Typography {
             font: stored.font.clone().map(Into::into),
             size: px(stored.font_size),
-            toolbar_size: px(stored.toolbar_font_size),
+            toolbar_size: px(stored.toolbar_text()),
             tab_width: stored.tab_width,
             spacing: stored.line_height,
         },
@@ -1289,7 +1295,7 @@ mod tests {
             syntax_boundaries: true,
             font: Some("Menlo".to_owned()),
             font_size: 14.,
-            toolbar_font_size: 11.5,
+            toolbar_font_size: Some(11.5),
             window_size: merge_config::settings::WindowSize { width: 1600, height: 1000 },
             tab_width: 8,
             scroll_sync: false,

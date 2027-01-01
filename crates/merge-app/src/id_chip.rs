@@ -7,11 +7,13 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::scale::{self, at_base};
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Div, ElementId, FontWeight, Global, HighlightStyle, Hsla,
-    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, StyledText, div, px, rgb,
+    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, StyledText, div, rgb,
 };
 use merge_config::settings::{Colour, Colours, DEFAULT_COLOURS, Themed};
 use vcs::{ChangeInfo, Divergence, IdKind, LineOrigin};
@@ -22,9 +24,9 @@ use crate::strings;
 
 /// The ID's text size in a list: two px under the chrome's 12 px, as a monospace font looks
 /// larger than the UI font beside it. A pane heading sets its own.
-pub(crate) const TEXT_SIZE: Pixels = px(10.);
+pub(crate) const TEXT_SIZE: Rems = at_base(10.);
 /// The space either side of the ID.
-const PADDING: Pixels = px(4.);
+const PADDING: Rems = at_base(4.);
 /// A background at least this light takes dark text, a darker one light text.
 const LIGHT_FILL: f32 = 0.5;
 /// The lightness of the text, in the background's hue, on a light and on a dark background.
@@ -354,7 +356,7 @@ pub(crate) fn chip_width(characters: usize, text_size: Pixels, cx: &App) -> Pixe
     );
     #[expect(clippy::cast_precision_loss, reason = "an ID has at most 128 characters")]
     let characters = characters as f32;
-    (advance * characters).ceil() + PADDING * 2.
+    (advance * characters).ceil() + scale::pixels(PADDING, cx) * 2.
 }
 
 #[cfg(test)]
@@ -497,9 +499,14 @@ mod tests {
                 want([0xec_da_fb, 0xd8_e3_fb, 0xe4_e4_e7]),
                 "spec §6.4's defaults"
             );
-            crate::apply_theme(merge_config::settings::Theme::Light, &colours, cx);
+            crate::apply_theme(
+                merge_config::settings::Theme::Light,
+                &colours,
+                crate::FONT_SIZE,
+                cx,
+            );
             assert_eq!(fills(cx), want([0xff_f3_b0, 0xc8_f0_d0, 0xdd_dd_dd]));
-            crate::apply_theme(merge_config::settings::Theme::Dark, &colours, cx);
+            crate::apply_theme(merge_config::settings::Theme::Dark, &colours, crate::FONT_SIZE, cx);
             assert_eq!(fills(cx), want([0x14_3d_1f, 0x00_00_00, 0x11_11_11]));
         });
     }

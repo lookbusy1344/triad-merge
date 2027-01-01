@@ -1,27 +1,29 @@
 //! The About window (spec §6.3): the logo, the version, the commit of a release build, what
 //! triad does and the version control systems it serves.
 
+use crate::scale::{self, at_base};
+use gpui_kit::Rems;
 use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, FocusHandle, Global, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
-    WindowBounds, WindowOptions, div, px, size,
+    WindowBounds, WindowOptions, div,
 };
 
 use crate::decorations::{self, Fit};
 use crate::window::Opening;
 use crate::{logo, strings};
 
-const WINDOW_WIDTH: Pixels = px(360.);
+const WINDOW_WIDTH: Rems = at_base(360.);
 /// 16 padding, the 56 logo, 16 below it, the version's 26 line (16 px text at the theme's
 /// line height of 1.618), 8 gap, the description's two 16 lines, 16 padding.
-const WINDOW_HEIGHT: Pixels = px(170.);
+const WINDOW_HEIGHT: Rems = at_base(170.);
 /// The build line, one line of 12 px text, and the gap above it.
-const BUILD_LINE_HEIGHT: Pixels = px(24.);
+const BUILD_LINE_HEIGHT: Rems = at_base(24.);
 /// The line height of the 12 px lines: 4 px of leading keeps the description's two lines one
 /// paragraph.
-const SMALL_LINE_HEIGHT: Pixels = px(16.);
+const SMALL_LINE_HEIGHT: Rems = at_base(16.);
 const ESCAPE: &str = "escape";
 
 /// The elements tests look up.
@@ -60,7 +62,7 @@ pub(crate) fn show(cx: &mut App) {
 fn open(cx: &mut App) -> Opening<AboutWindow> {
     let build = strings::build_of_this_binary();
     let height = if build.is_some() { WINDOW_HEIGHT + BUILD_LINE_HEIGHT } else { WINDOW_HEIGHT };
-    let content = size(WINDOW_WIDTH, height);
+    let content = scale::window_size(WINDOW_WIDTH, height, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, content, cx))),
         is_resizable: false,

@@ -1,7 +1,7 @@
 //! Headless tests of the stack window (spec §7.5.1): the conflicted jj commits, each path
 //! opening in the merge window, a refresh after each save, the preview, and the exit code.
 
-mod jj_repo {
+pub(crate) mod jj_repo {
 
     use crate::common::tool_window::{
         FIRST_ROW, Kind, LIST_INSET, ROW_HEIGHT, assert_frame, assert_refresh,
@@ -33,11 +33,11 @@ mod jj_repo {
         &id[..SHORT]
     }
 
-    type Started = crate::common::Started<StackWindow>;
+    pub(crate) type Started = crate::common::Started<StackWindow>;
 
     /// The stack window at `fixture`'s root on the default revset, recording the codes it
     /// exits with, once its list has landed.
-    fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
+    pub(crate) fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
         start_on(cx, fixture, None)
     }
 
@@ -48,7 +48,7 @@ mod jj_repo {
             revset: revset.map(str::to_owned),
             options: MergeOptions::default(),
             listed: None,
-            settings: WindowSettings::default(),
+            settings: crate::common::settings(),
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
         };
         crate::common::start_tool(cx, start, stack_window::start)

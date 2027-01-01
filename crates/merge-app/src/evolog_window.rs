@@ -9,10 +9,12 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     AnyWindowHandle, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, Styled as _, Window, div, px,
+    ParentElement as _, Render, Styled as _, Window, div,
 };
 use merge_core::diff::DiffOptions;
 use merge_session::jj_native::{ChangeVersion, Evolog};
@@ -65,8 +67,8 @@ pub fn file_id(file: usize) -> ElementId {
 
 /// The window's size: the versions over the files, beside the diff window, not over it
 /// (`docs/STYLE.md` § Window sizes).
-const WINDOW_WIDTH: Pixels = px(520.);
-const WINDOW_HEIGHT: Pixels = px(720.);
+const WINDOW_WIDTH: Rems = at_base(520.);
+const WINDOW_HEIGHT: Rems = at_base(720.);
 
 /// What the evolog window opens with: the revision and limit as the command line gave them,
 /// the versions listed before it opened, and what its diff windows take.
@@ -114,7 +116,8 @@ pub fn start(start: EvologStart, finish: Finish, cx: &mut App) -> Opening<Evolog
         tool_window::Look {
             theme: start.settings.theme,
             colours: start.settings.colours,
-            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            text: start.settings.typography.size,
+            size: gpui_kit::size(WINDOW_WIDTH.into(), WINDOW_HEIGHT.into()),
             title: None,
         },
         |this: &mut EvologWindow, _, cx| this.close_requested(cx),
@@ -386,7 +389,7 @@ impl Render for EvologWindow {
             }))
             .children(self.render_versions(cx))
             .children(empty);
-        let versions = pick_list::with_scrollbar(LIST_ID, versions, self.selection.scroll());
+        let versions = pick_list::with_scrollbar(LIST_ID, versions, self.selection.scroll(), cx);
         let this = cx.entity().downgrade();
         let bar = tool_window::Bar {
             title,

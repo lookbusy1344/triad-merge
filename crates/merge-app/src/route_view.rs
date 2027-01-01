@@ -16,15 +16,17 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::scale::{self, at_base};
 use camino::Utf8PathBuf;
+use gpui_kit::Rems;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::native_menu::NativeMenu;
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
-    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, Window, actions, div, hsla, px,
+    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, actions, div, hsla,
 };
 use merge_config::settings::{Colour, Colours, Themed};
 use merge_core::diff::DiffOptions;
@@ -81,7 +83,7 @@ const COMMIT_LIST_ID: &str = "route-commit-list";
 /// The heading of the commits, which counts them as changes, by the change IDs they show.
 pub const COMMITS_COUNT_ID: &str = "route-commits-count";
 /// The left column: the files over the commits (`docs/STYLE.md` § File list).
-const COLUMN_WIDTH: Pixels = px(320.);
+const COLUMN_WIDTH: Rems = at_base(320.);
 
 const ENTER: &str = "enter";
 /// Enter on a button ([`crate::button::CONTEXT`]) clicks the button.
@@ -1132,7 +1134,7 @@ fn directed(base: WindowSettings) -> WindowSettings {
 
 /// The input for the description of a new commit.
 pub(crate) fn description_input(field: &Entity<InputState>) -> Input {
-    pick_list::field_text(Input::new(field).small())
+    pick_list::field_text(scale::small_field(Input::new(field)))
 }
 
 /// The row over the panes that names the current change, as its listing line.
@@ -1202,7 +1204,7 @@ pub(crate) fn column(files: impl IntoElement, commits: Commits<'_>, cx: &App) ->
         .min_h_0()
         .gap_1()
         .children(commits.rows);
-    let list = pick_list::with_scrollbar(COMMIT_LIST_ID, list, commits.scroll);
+    let list = pick_list::with_scrollbar(COMMIT_LIST_ID, list, commits.scroll, cx);
     let commits = v_flex()
         .id(COMMITS_ID)
         .test_support()
@@ -1295,7 +1297,7 @@ fn on_route_actions(root: Div, view: &Entity<RouteView>) -> Div {
 mod tests {
     use gpui_kit::component::input::InputState;
     use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
-    use gpui_kit::{AppContext as _, Hsla, Styled as _, TestAppContext, px, rems, rgb};
+    use gpui_kit::{AppContext as _, Hsla, Styled as _, TestAppContext, rems, rgb};
     use merge_config::settings::DEFAULT_COLOURS;
 
     use super::{COMMIT_COLOURS, KEYED_TARGETS, chip_colour, count_fill, description_input};
@@ -1320,7 +1322,7 @@ mod tests {
             let mut input = description_input(&field);
             let text = &input.style().text;
             assert_eq!(text.font_size, Some(rems(0.75).into()));
-            assert_eq!(text.line_height, Some(px(16.).into()));
+            assert_eq!(text.line_height, Some(rems(1.).into()));
         });
     }
 

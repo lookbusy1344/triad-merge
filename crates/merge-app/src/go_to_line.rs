@@ -2,26 +2,28 @@
 //! a raised card over the top of the result, with the field over a border and a muted line
 //! that names the current line, or the line Enter goes to.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::input::{Escape, Input, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, v_flex};
 use gpui_kit::{
-    App, AppContext as _, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div, px,
+    App, AppContext as _, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
 
 use crate::elevation::{self, Elevation};
 use crate::strings;
 
 /// The card's width, Zed's 24 rem.
-const WIDTH: Pixels = px(384.);
+const WIDTH: Rems = at_base(384.);
 /// The space between the card and the top of the result.
-const INSET: Pixels = px(8.);
+const INSET: Rems = at_base(8.);
 /// Chrome text (`docs/STYLE.md` § Type) on Zed's 16 px lines.
-const TEXT_SIZE: Pixels = px(12.);
-const LINE_HEIGHT: Pixels = px(16.);
+const TEXT_SIZE: Rems = at_base(12.);
+const LINE_HEIGHT: Rems = at_base(16.);
 /// Zed's padding round the field and the help line: 8 px at the sides, 4 px above and below.
-const PADDING_X: Pixels = px(8.);
-const PADDING_Y: Pixels = px(4.);
+const PADDING_X: Rems = at_base(8.);
+const PADDING_Y: Rems = at_base(4.);
 const CONTEXT: &str = "TriadGoToLine";
 
 /// Element ids, also used by tests.

@@ -124,7 +124,7 @@ impl MergeWindow {
                 let next = cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.step_input_match(pane, Step::Next, cx);
                 });
-                input_find::controls(&self.input_find, pane, title, danger, previous, next)
+                input_find::controls(&self.input_find, pane, title, danger, previous, next, cx)
                     .map(IntoElement::into_any_element)
             })
             .collect()

@@ -9,16 +9,18 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, EventEmitter, FocusHandle, Focusable,
-    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render,
-    Role, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
+    Hsla, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled,
     TestSupportExt as _, Toggled, UniformListScrollHandle, WeakEntity, Window, actions, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    prelude::FluentBuilder as _, uniform_list,
 };
 use merge_core::document::Kept;
 use merge_session::edit_tree::Tree;
@@ -75,18 +77,18 @@ pub(crate) const MAX_COUNTS: usize = 5;
 pub(crate) const MAX_DOTS: usize = 12;
 
 /// The list's width (`docs/STYLE.md`).
-const WIDTH: Pixels = px(260.);
+const WIDTH: Rems = at_base(260.);
 /// The column of the marks that keep or drop a file.
-const MARK_WIDTH: Pixels = px(16.);
+const MARK_WIDTH: Rems = at_base(16.);
 /// Between a row's path and its mark, as between the parts of a row.
-const MARK_GAP: Pixels = px(8.);
+const MARK_GAP: Rems = at_base(8.);
 /// A change's dot, and the space between dots.
-const DOT_SIZE: Pixels = px(8.);
-const DOT_GAP: Pixels = px(4.);
+const DOT_SIZE: Rems = at_base(8.);
+const DOT_GAP: Rems = at_base(4.);
 /// A count's badge, which holds up to three digits.
-const COUNT_WIDTH: Pixels = px(24.);
+const COUNT_WIDTH: Rems = at_base(24.);
 /// The most of jj's note that shows at once; the rest scrolls.
-const INSTRUCTIONS_MAX_HEIGHT: Pixels = px(160.);
+const INSTRUCTIONS_MAX_HEIGHT: Rems = at_base(160.);
 
 /// Bind the list's own keys beside those of every list.
 pub(crate) fn init(cx: &mut App) {
@@ -161,7 +163,7 @@ pub(crate) enum Marks {
 
 impl Marks {
     /// The width the marks take at the right of the row.
-    fn width(&self) -> Pixels {
+    fn width(&self) -> Rems {
         #[expect(clippy::cast_precision_loss, reason = "a row shows few marks")]
         match self {
             Self::Dots(dots) => (DOT_SIZE + DOT_GAP) * dots.len() as f32,
@@ -320,7 +322,7 @@ impl FileList {
                 Some(Marks::Counts(counts)) => {
                     (rows[ix].clone(), render_counts(ix, counts, cx), Marks::width(&marks[ix]))
                 }
-                None => (rows[ix].clone(), Vec::new(), Pixels::ZERO),
+                None => (rows[ix].clone(), Vec::new(), Rems::default()),
             },
         };
         let row = pick_list::row(file_id(ix), &content, state, cx)

@@ -2,7 +2,9 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gpui_kit::{Img, ObjectFit, Pixels, Styled as _, StyledImage as _, img, px};
+use crate::scale::at_base;
+use gpui_kit::Rems;
+use gpui_kit::{Img, ObjectFit, Styled as _, StyledImage as _, img};
 use image::{ImageFormat, RgbaImage};
 
 const LOGO: &str = "images/triad-logo.svg";
@@ -32,10 +34,10 @@ pub(crate) fn icon() -> Arc<RgbaImage> {
 }
 
 /// The logo's size in the About window: its view box is 734.68 by 186 units.
-pub(crate) const ABOUT_LOGO_WIDTH: Pixels = px(221.);
-pub(crate) const ABOUT_LOGO_HEIGHT: Pixels = px(56.);
+pub(crate) const ABOUT_LOGO_WIDTH: Rems = at_base(221.);
+pub(crate) const ABOUT_LOGO_HEIGHT: Rems = at_base(56.);
 /// The mark's side in a title bar or toolbar.
-const MARK_SIDE: Pixels = px(18.);
+const MARK_SIDE: Rems = at_base(18.);
 
 pub(crate) const fn logo_path(dark: bool) -> &'static str {
     if dark { LOGO_DARK } else { LOGO }

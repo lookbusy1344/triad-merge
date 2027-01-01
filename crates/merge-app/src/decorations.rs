@@ -8,12 +8,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::ObservedElement;
-use gpui_kit::component::{ActiveTheme as _, TITLE_BAR_HEIGHT, TitleBar, v_flex};
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::{
     AnyElement, App, Bounds, Decorations, Div, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Role, SharedString, Size, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, canvas, div, size,
 };
+
+use crate::{menu_bar, scale};
 
 /// The title in a title bar.
 pub const TITLE_BAR_ID: &str = "window-title-bar";
@@ -93,7 +95,7 @@ pub(crate) fn title_bar(
     cx: &App,
 ) -> Option<AnyElement> {
     app_drawn(window).then(|| {
-        TitleBar::new()
+        menu_bar::sized_bar()
             .on_close_window(move |_, window, cx| close(window, cx))
             .child(self::title(title, cx))
             .into_any_element()
@@ -112,7 +114,8 @@ pub(crate) fn plain_root(
     cx: &App,
 ) -> Stateful<Div> {
     let bar = title_bar(window, title, close, cx);
-    let height = if bar.is_some() { TITLE_BAR_HEIGHT } else { Pixels::ZERO };
+    let height =
+        if bar.is_some() { scale::pixels(menu_bar::TITLE_BAR_HEIGHT, cx) } else { Pixels::ZERO };
     v_flex().id(id).size_full().child(fit.probe(height)).children(bar)
 }
 

@@ -7,17 +7,43 @@ use gpui_kit::component::menu::AppMenuBar;
 use gpui_kit::component::{ActiveTheme as _, GlobalState, TitleBar, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Entity, Global, Hsla, IntoElement, Menu, ParentElement as _,
-    Pixels, Stateful, Styled as _, Window, WindowOptions, prelude::FluentBuilder as _, px,
+    Pixels, Rems, Stateful, Styled as _, TitlebarOptions, Window, WindowOptions, point,
+    prelude::FluentBuilder as _, px,
 };
 use image::RgbaImage;
 
+use crate::scale::{self, at_base};
 use crate::{Cancel, ViewTicks, logo, pick_list, strings, toolbar};
 
 pub(crate) const IN_WINDOW: bool = !cfg!(target_os = "macos");
 
+/// The height of a title bar that a window draws: that of Zed, 34 px at the default base size.
+pub const TITLE_BAR_HEIGHT: Rems = at_base(34.);
+/// The height of the traffic lights of macOS, which have one size.
+const TRAFFIC_LIGHTS: Pixels = px(16.);
+/// The room at the left of the traffic lights, as in Zed.
+const TRAFFIC_LIGHTS_LEFT: Pixels = px(9.);
+
+/// The title bar of a window that draws its own, at the base size. The traffic lights of macOS
+/// are in its middle.
+#[must_use]
+pub fn titlebar_options(cx: &App) -> TitlebarOptions {
+    let top = (scale::pixels(TITLE_BAR_HEIGHT, cx) - TRAFFIC_LIGHTS) / 2.;
+    TitlebarOptions {
+        traffic_light_position: Some(point(TRAFFIC_LIGHTS_LEFT, top)),
+        ..TitleBar::title_bar_options()
+    }
+}
+
+/// An empty title bar at the base size.
+pub(crate) fn sized_bar() -> TitleBar {
+    TitleBar::new().h(TITLE_BAR_HEIGHT)
+}
+
 /// The window options of a window that draws its own title bar: a merge, diff or tool window.
 pub(crate) fn window_options(cx: &App) -> WindowOptions {
-    named(TitleBar::window_options(), cx)
+    let titlebar = Some(titlebar_options(cx));
+    named(WindowOptions { titlebar, ..TitleBar::window_options() }, cx)
 }
 
 /// The window options of a window with the title bar of the system: a dialog.
@@ -93,12 +119,12 @@ impl WindowMenu {
 
 /// The title bar's left padding in full screen, where macOS hides the traffic lights:
 /// gpui-component's full-screen inset, 0.75 rem. A padding triad sets replaces the inset.
-const FULL_SCREEN_INSET: Pixels = px(12.);
+const FULL_SCREEN_INSET: Rems = at_base(12.);
 
 /// An empty title bar on `fill`, the chrome tone, which gives up the room of the traffic
 /// lights in full screen on macOS.
 pub(crate) fn title_bar(full_screen: bool, fill: Hsla) -> TitleBar {
-    TitleBar::new().bg(fill).when(full_screen && !IN_WINDOW, |bar| bar.pl(FULL_SCREEN_INSET))
+    sized_bar().bg(fill).when(full_screen && !IN_WINDOW, |bar| bar.pl(FULL_SCREEN_INSET))
 }
 
 /// The close button of a title bar: it cancels.
@@ -136,7 +162,7 @@ fn top(
             .w_full()
             .flex_none()
             .child(
-                TitleBar::new()
+                sized_bar()
                     .bg(fill)
                     .on_close_window(close)
                     .child(h_flex().gap_2().child(mark).child(bar)),
@@ -173,7 +199,11 @@ mod tests {
     const STEM_GREEN: [u8; 4] = [0x00, 0xB1, 0x40, 0xFF];
 
     fn options(cx: &mut TestAppContext) -> [WindowOptions; 2] {
-        cx.update(|cx| [window_options(cx), plain_options(cx)])
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::init(cx);
+            [window_options(cx), plain_options(cx)]
+        })
     }
 
     #[gpui_kit::test]
@@ -208,10 +238,25 @@ mod tests {
     /// left, and the app moves the window.
     #[gpui_kit::test]
     fn a_window_with_a_toolbar_draws_its_own_title_bar(cx: &mut TestAppContext) {
-        let options = cx.update(|cx| window_options(cx));
+        let [options, _] = options(cx);
         let titlebar = options.titlebar.expect("title bar options");
         assert!(titlebar.appears_transparent);
         assert_eq!(titlebar.traffic_light_position, Some(gpui_kit::point(px(9.), px(9.))));
         assert!(options.app_owns_titlebar_drag);
+    }
+
+    /// The lights are 16 px high: at 24 points the bar is 34 × 2.4 = 81.6 px, which leaves
+    /// 32.8 px on each side of them.
+    #[gpui_kit::test]
+    fn the_traffic_lights_are_in_the_middle_of_a_larger_title_bar(cx: &mut TestAppContext) {
+        let options = cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::init(cx);
+            scale::install(px(24.), cx);
+            titlebar_options(cx)
+        });
+        let at = options.traffic_light_position.expect("a position");
+        assert_eq!(at.x, px(9.));
+        assert!((at.y - px(32.8)).abs() < px(0.01), "{at:?}");
     }
 }

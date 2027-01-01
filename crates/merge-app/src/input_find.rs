@@ -3,14 +3,16 @@
 
 use std::ops::Range;
 
+use crate::scale::{self, at_base};
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window, div, px,
+    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div,
 };
 use merge_core::merge3::Source;
 use merge_view::runs::Matched;
@@ -19,7 +21,7 @@ use merge_view::search::{self, Case, Matches, Stop};
 use crate::strings;
 
 /// The square side of a heading button: a compact inline button, whose icon takes three quarters.
-pub(crate) const HEADING_BUTTON: Pixels = px(18.);
+pub(crate) const HEADING_BUTTON: Rems = at_base(18.);
 
 /// Pane `pane`'s previous-match button, also used by tests.
 #[must_use]
@@ -272,6 +274,7 @@ pub(crate) fn controls<P, N>(
     danger: Hsla,
     previous: P,
     next: N,
+    cx: &App,
 ) -> Option<impl IntoElement + use<P, N>>
 where
     P: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -291,6 +294,7 @@ where
                 strings::previous_match(title),
                 stepping,
                 previous,
+                cx,
             ))
             .child(
                 div()
@@ -313,6 +317,7 @@ where
                 strings::next_match(title),
                 stepping,
                 next,
+                cx,
             )),
     )
 }
@@ -325,10 +330,11 @@ fn step_button(
     label: String,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> Stateful<Div> {
     let button = Button::new(id.clone())
         .ghost()
-        .with_size(HEADING_BUTTON)
+        .with_size(scale::pixels(HEADING_BUTTON, cx))
         .icon(icon)
         .disabled(!enabled)
         .accessibility_label(label.clone())

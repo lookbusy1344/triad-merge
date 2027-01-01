@@ -22,6 +22,15 @@ use super::{
 };
 use crate::input::{GutterMark, GutterMarkColumn, InputExtras as _, LineNumbers, SpacerNote};
 
+/// The rem at which the columns have the widths below. In a window with a larger rem, the
+/// columns grow in proportion.
+const BASE_REM: Pixels = px(16.);
+
+/// How many times wider than at [`BASE_REM`] the columns of an editor in `window` are.
+pub(super) fn scale(window: &Window) -> f32 {
+    window.rem_size() / BASE_REM
+}
+
 /// Opacity of the editor foreground for full-line bands without their own color.
 pub(super) const DEFAULT_FILL_OPACITY: f32 = 0.12;
 /// The hatching on spacer rows, in pixels.
@@ -86,9 +95,9 @@ fn line_labels_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
 
 /// The width triad's columns take beside the fold icons: the line labels, then
 /// the gutter marks.
-pub(super) fn inner_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
+pub(super) fn inner_width<M: InputModeKind>(state: &InputBaseState<M>, scale: f32) -> Pixels {
     let marks = if gutter_marks_shown(state) {
-        GUTTER_MARK_WIDTH
+        GUTTER_MARK_WIDTH * scale
     } else {
         px(0.)
     };
@@ -97,13 +106,14 @@ pub(super) fn inner_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels
 
 /// The width the gutter keeps at its outer edge for edge strips and the outer
 /// mark column.
-pub(super) fn edge_width<M: InputModeKind>(state: &InputBaseState<M>) -> Pixels {
-    match (edge_strips_shown(state), outer_marks_shown(state)) {
+pub(super) fn edge_width<M: InputModeKind>(state: &InputBaseState<M>, scale: f32) -> Pixels {
+    let width = match (edge_strips_shown(state), outer_marks_shown(state)) {
         (false, false) => px(0.),
         (true, false) => EDGE_STRIP_RESERVE,
         (false, true) => OUTER_MARK_RESERVE,
         (true, true) => EDGE_STRIP_WIDTH + OUTER_MARK_RESERVE,
-    }
+    };
+    width * scale
 }
 
 /// The width of the line numbers in characters, when `numbers` sets it.
@@ -203,6 +213,8 @@ pub(super) struct Frame {
     pub(super) ghost_rows: Option<(usize, Pixels)>,
     /// The editor's padding right of the input.
     pub(super) right_padding: Pixels,
+    /// The [`scale`] of the window.
+    pub(super) scale: f32,
 }
 
 impl Frame {
@@ -262,12 +274,10 @@ impl Frame {
         };
         let gutter_left = self.input.left() + last_layout.gutter_origin_x;
         if last_layout.gutter_side.is_left() {
-            gutter_left + strip + OUTER_MARK_INSET
+            gutter_left + (strip + OUTER_MARK_INSET) * self.scale
         } else {
             gutter_left + last_layout.line_number_width
-                - strip
-                - OUTER_MARK_INSET
-                - GUTTER_MARK_WIDTH
+                - (strip + OUTER_MARK_INSET + GUTTER_MARK_WIDTH) * self.scale
         }
     }
 
@@ -294,6 +304,7 @@ pub(super) fn layout<M: InputModeKind>(
 ) -> TriadLayout {
     let mut layout = TriadLayout::default();
     let text_size = text_style.font_size.to_pixels(window.rem_size());
+    let scale = frame.scale;
     let rows = frame.visible_rows(last_layout);
     let edges_shown = edge_strips_shown(state);
     let shown = |mark: &&GutterMark| column_shown(state, mark.column());
@@ -302,9 +313,9 @@ pub(super) fn layout<M: InputModeKind>(
         let label_color = mark.badge().unwrap_or(mark.color());
         // A mark without a strip gives the label the strip's width too.
         let label_width = if mark.has_strip() {
-            GUTTER_MARK_LABEL_WIDTH
+            GUTTER_MARK_LABEL_WIDTH * scale
         } else {
-            GUTTER_MARK_WIDTH
+            GUTTER_MARK_WIDTH * scale
         };
         let shaped = |size| shape(mark.label().clone(), size, text_style, label_color, window);
         let label = shaped(text_size);
@@ -317,7 +328,7 @@ pub(super) fn layout<M: InputModeKind>(
         // A badge in the inner column moves right, apart from the line numbers,
         // and its label with it.
         let shift = mark.badge().is_some() && mark.column() == GutterMarkColumn::Inner;
-        let label_left = left + if shift { GUTTER_BADGE_SHIFT } else { px(0.) };
+        let label_left = left + if shift { GUTTER_BADGE_SHIFT * scale } else { px(0.) };
         let badge = mark.badge().map(|_| {
             Bounds::new(
                 point(label_left, rows.top() + GUTTER_BADGE_INSET),
@@ -326,12 +337,12 @@ pub(super) fn layout<M: InputModeKind>(
         });
         MarkLayout {
             click_area: (clickable && mark.is_clickable()).then(|| {
-                Bounds::new(point(left, rows.top()), size(GUTTER_MARK_WIDTH, rows.size.height))
+                Bounds::new(point(left, rows.top()), size(GUTTER_MARK_WIDTH * scale, rows.size.height))
             }),
             strip: mark.has_strip().then(|| {
                 Bounds::new(
-                    point(left + GUTTER_MARK_LABEL_WIDTH, rows.top()),
-                    size(GUTTER_MARK_STRIP_WIDTH, rows.size.height),
+                    point(left + GUTTER_MARK_LABEL_WIDTH * scale, rows.top()),
+                    size(GUTTER_MARK_STRIP_WIDTH * scale, rows.size.height),
                 )
             }),
             color: mark.color(),
@@ -348,13 +359,13 @@ pub(super) fn layout<M: InputModeKind>(
         + if last_layout.gutter_side.is_left() {
             px(0.)
         } else {
-            last_layout.line_number_width - EDGE_STRIP_WIDTH
+            last_layout.line_number_width - EDGE_STRIP_WIDTH * scale
         };
     let edge = |rows: Bounds<Pixels>, color: Hsla| {
         (
             Bounds::new(
                 point(edge_left, rows.top()),
-                size(EDGE_STRIP_WIDTH, rows.size.height),
+                size(EDGE_STRIP_WIDTH * scale, rows.size.height),
             ),
             color,
         )
@@ -404,7 +415,7 @@ pub(super) fn layout<M: InputModeKind>(
             }
             layout.spacer_notes.push(NoteLayout {
                 label: shape(note.text().clone(), text_size, &note_font, note.color(), window),
-                origin: point(band.left() + SPACER_NOTE_INSET, band.top()),
+                origin: point(band.left() + SPACER_NOTE_INSET * scale, band.top()),
             });
         }
     }
@@ -486,7 +497,7 @@ pub(super) fn layout<M: InputModeKind>(
             .collect();
     }
     let column = |left: Pixels| {
-        Bounds::new(point(left, frame.input.top()), size(GUTTER_MARK_WIDTH, frame.input.size.height))
+        Bounds::new(point(left, frame.input.top()), size(GUTTER_MARK_WIDTH * scale, frame.input.size.height))
     };
     layout.mark_column = gutter_marks_shown(state).then(|| column(frame.mark_column_left(state)));
     layout.outer_mark_column = outer_marks_shown(state)
@@ -606,6 +617,7 @@ pub(super) fn layout_for_test<M: InputModeKind>(
         inner_x: super::element::triad_inner_x(last_layout, state.mode.is_folding()),
         ghost_rows: None,
         right_padding: state.editor_paddings.right,
+        scale: scale(window),
     };
     layout(state, last_layout, &frame, &window.text_style(), window)
 }
@@ -665,7 +677,8 @@ pub(super) fn paint_gutter(
             window.paint_quad(fill(strip, mark.color));
         }
         if let Some(badge) = mark.badge {
-            window.paint_quad(fill(badge, mark.color).corner_radii(Corners::all(GUTTER_BADGE_RADIUS)));
+            let radii = Corners::all(GUTTER_BADGE_RADIUS * scale(window));
+            window.paint_quad(fill(badge, mark.color).corner_radii(radii));
         }
         _ = mark
             .label

@@ -32,7 +32,7 @@ fn native(text: &str) -> String {
 }
 
 /// `left/` and `right/` below one temporary directory.
-struct Dirs {
+pub(crate) struct Dirs {
     root: tempfile::TempDir,
 }
 
@@ -61,7 +61,7 @@ impl Dirs {
         self.root.path().join(side)
     }
 
-    fn start(&self) -> DirStart {
+    pub(crate) fn start(&self) -> DirStart {
         self.start_with(self.side("left"), [false; 2])
     }
 
@@ -83,13 +83,13 @@ fn start_on(cwd: &Path, source: Source) -> DirStart {
         title: None,
         diff: DiffOptions::default(),
         listed: None,
-        settings: WindowSettings::default(),
+        settings: crate::common::settings(),
         watch: false,
     }
 }
 
 /// A modified text file, an added text file, a deleted text file and an added binary file.
-fn mixed() -> Dirs {
+pub(crate) fn mixed() -> Dirs {
     Dirs::new(
         &[("same.txt", b"s\n"), ("src/a.rs", b"1\n"), ("gone.txt", b"g\n")],
         &[("same.txt", b"s\n"), ("src/a.rs", b"2\n"), ("new.md", b"n\n"), ("img.png", b"\x00p")],
@@ -102,11 +102,11 @@ const IMG: usize = 1;
 const NEW: usize = 2;
 const A_RS: usize = 3;
 
-type Started = crate::common::Started<DirWindow>;
+pub(crate) type Started = crate::common::Started<DirWindow>;
 
 /// The directory window on `start`, recording the codes it exits with, once its list has
 /// landed.
-fn open(cx: &mut TestAppContext, start: DirStart) -> Started {
+pub(crate) fn open(cx: &mut TestAppContext, start: DirStart) -> Started {
     crate::common::start_tool(cx, start, dir_window::start)
 }
 

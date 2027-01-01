@@ -31,11 +31,13 @@ const DOT_CONFIG: &str = ".config";
 const QUOTE: char = '"';
 /// Parts the values of a key of many values.
 const VALUE_SEPARATOR: char = '\n';
+/// The base size: each other size of the windows is a part of it.
 pub const DEFAULT_FONT_SIZE: f32 = 10.;
 pub const DEFAULT_TAB_WIDTH: usize = 4;
-pub const FONT_SIZES: RangeInclusive<f32> = 6.0..=72.0;
-/// The toolbar's text size in points: its labels, its conflict badge and its menus.
-pub const DEFAULT_TOOLBAR_FONT_SIZE: f32 = 8.4;
+/// The base sizes at which each window stays usable.
+pub const FONT_SIZES: RangeInclusive<f32> = 6.0..=24.0;
+/// The toolbar's text size as a part of the base size, without the `toolbar-font-size` key.
+pub const TOOLBAR_FONT_SCALE: f32 = 0.84;
 /// Toolbar text sizes that fit the toolbar's buttons and menu rows.
 pub const TOOLBAR_FONT_SIZES: RangeInclusive<f32> = 6.0..=12.0;
 pub const TAB_WIDTHS: RangeInclusive<usize> = 1..=16;
@@ -115,10 +117,11 @@ pub struct Settings {
     pub tab_width: usize,
     /// The editor font family; the theme's monospace font without one.
     pub font: Option<String>,
-    /// Text size in points.
+    /// The base size in points: the text of the panes. Each other size follows it.
     pub font_size: f32,
-    /// The toolbar's text size in points: its labels, its conflict badge and its menus.
-    pub toolbar_font_size: f32,
+    /// The fixed size in points of the toolbar's text: its labels, its conflict badge and its
+    /// menus. Without one it follows the base size: [`Self::toolbar_text`].
+    pub toolbar_font_size: Option<f32>,
     /// The size the merge and diff windows open at.
     pub window_size: WindowSize,
     /// The panes share one scroll position (spec §5).
@@ -416,6 +419,12 @@ impl Default for Collapsing {
 }
 
 impl Settings {
+    /// The toolbar's text size in points: the fixed size, else its part of the base size.
+    #[must_use]
+    pub fn toolbar_text(&self) -> f32 {
+        self.toolbar_font_size.unwrap_or(self.font_size * TOOLBAR_FONT_SCALE)
+    }
+
     /// How the windows collapse unchanged regions when they open.
     #[must_use]
     pub fn collapsing(&self) -> Collapsing {
@@ -448,7 +457,7 @@ impl Default for Settings {
             tab_width: DEFAULT_TAB_WIDTH,
             font: None,
             font_size: DEFAULT_FONT_SIZE,
-            toolbar_font_size: DEFAULT_TOOLBAR_FONT_SIZE,
+            toolbar_font_size: None,
             window_size: DEFAULT_WINDOW_SIZE,
             scroll_sync: true,
             scrollbars: Scrollbars::Always,
@@ -1006,7 +1015,11 @@ const KEYS: &[Key] = &[
     },
     key!(
         FONT_SIZE_KEY,
-        ["Text size in points,", FONT_SIZES, "."],
+        [
+            "The base size in points,",
+            FONT_SIZES,
+            ": the text of the panes. Every other size follows it."
+        ],
         font_size = DEFAULT_FONT_SIZE,
         font_size,
         |s| s.font_size.to_string()
@@ -1014,13 +1027,13 @@ const KEYS: &[Key] = &[
     key!(
         TOOLBAR_FONT_SIZE_KEY,
         [
-            "The toolbar's text size in points,",
+            "A fixed text size in points for the toolbar,",
             TOOLBAR_FONT_SIZES,
-            ": its labels, its conflict badge and its menus."
+            ": its labels, its conflict badge and its menus. Empty: 0.84 of font-size."
         ],
-        toolbar_font_size = DEFAULT_TOOLBAR_FONT_SIZE,
-        toolbar_font_size,
-        |s| s.toolbar_font_size.to_string()
+        toolbar_font_size = None,
+        |v| toolbar_font_size(v).map(Some),
+        |s| s.toolbar_font_size.map_or_else(String::new, |size| size.to_string())
     ),
     key!(
         WINDOW_SIZE_KEY,
@@ -1539,7 +1552,7 @@ mod tests {
                 tab_width: 4,
                 font: None,
                 font_size: 10.,
-                toolbar_font_size: 8.4,
+                toolbar_font_size: None,
                 window_size: WindowSize { width: 1400, height: 900 },
                 scroll_sync: true,
                 scrollbars: Scrollbars::Always,
@@ -1648,7 +1661,7 @@ mod tests {
                 tab_width: 8,
                 font: Some("Iosevka Term".to_owned()),
                 font_size: 13.5,
-                toolbar_font_size: 10.5,
+                toolbar_font_size: Some(10.5),
                 window_size: WindowSize { width: 1024, height: 768 },
                 scroll_sync: false,
                 scrollbars: Scrollbars::Hover,
@@ -2187,11 +2200,11 @@ mod tests {
 
     #[test]
     fn the_toolbar_font_size_is_read_and_refused_outside_6_to_12() {
-        assert_eq!(settings("toolbar-font-size = 11").toolbar_font_size, 11.);
+        assert_eq!(settings("toolbar-font-size = 11").toolbar_font_size, Some(11.));
         let ends = settings("toolbar-font-size = 6");
-        assert_eq!(ends.toolbar_font_size, 6.);
+        assert_eq!(ends.toolbar_font_size, Some(6.));
         let ends = settings("toolbar-font-size = 12");
-        assert_eq!(ends.toolbar_font_size, 12.);
+        assert_eq!(ends.toolbar_font_size, Some(12.));
         let refused = |text| match problem(text) {
             (_, Problem::ToolbarFontSize(size)) => size,
             other => panic!("{other:?}"),
@@ -2207,11 +2220,25 @@ mod tests {
             Problem::ToolbarFontSize(13.).to_string(),
             "toolbar-font-size 13 is outside 6–12"
         );
-        // An empty value gives the default; a refused one keeps the value before it.
-        assert_eq!(settings("toolbar-font-size = 11\ntoolbar-font-size =").toolbar_font_size, 8.4);
+        // An empty value takes the fixed size away; a refused one keeps the value before it.
+        assert_eq!(settings("toolbar-font-size = 11\ntoolbar-font-size =").toolbar_font_size, None);
         let kept = read("toolbar-font-size = 11\ntoolbar-font-size = 20");
         assert_eq!(kept.errors.len(), 1);
-        assert_eq!(kept.settings.toolbar_font_size, 11.);
+        assert_eq!(kept.settings.toolbar_font_size, Some(11.));
+    }
+
+    #[test]
+    fn the_toolbar_text_follows_the_base_size_unless_the_file_fixes_it() {
+        for (text, size) in [
+            ("", 8.4),
+            ("font-size = 20", 16.8),
+            ("font-size = 6", 5.04),
+            ("font-size = 20\ntoolbar-font-size = 9", 9.),
+            ("toolbar-font-size = 9\nfont-size = 20", 9.),
+        ] {
+            let shown = settings(text).toolbar_text();
+            assert!((shown - size).abs() < 1e-4, "{text:?}: {shown}");
+        }
     }
 
     #[test]
@@ -2271,17 +2298,17 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(font_size("font-size = 5.9").to_bits(), 5.9_f32.to_bits());
-        assert_eq!(font_size("font-size = 72.1").to_bits(), 72.1_f32.to_bits());
+        assert_eq!(font_size("font-size = 24.1").to_bits(), 24.1_f32.to_bits());
         assert_eq!(font_size("font-size = 5").to_bits(), 5_f32.to_bits());
-        assert_eq!(font_size("font-size = 73").to_bits(), 73_f32.to_bits());
+        assert_eq!(font_size("font-size = 25").to_bits(), 25_f32.to_bits());
         assert!(font_size("font-size = nan").is_nan());
         assert_eq!(font_size("font-size = inf"), f32::INFINITY);
         assert_eq!(problem("tab-width = 0"), (1, Problem::TabWidth(0)));
         assert_eq!(problem("tab-width = 17"), (1, Problem::TabWidth(17)));
         let ends = settings("font-size = 6\ntab-width = 16");
         assert_eq!((ends.font_size, ends.tab_width), (6., 16));
-        let ends = settings("font-size = 72\ntab-width = 1");
-        assert_eq!((ends.font_size, ends.tab_width), (72., 1));
+        let ends = settings("font-size = 24\ntab-width = 1");
+        assert_eq!((ends.font_size, ends.tab_width), (24., 1));
     }
 
     #[test]
@@ -2508,7 +2535,7 @@ mod tests {
         let errors = read("\nfont-size = 100").errors;
         assert_eq!(
             errors.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            vec![format!("{MAIN}:2: font-size 100 is outside 6–72")]
+            vec![format!("{MAIN}:2: font-size 100 is outside 6–24")]
         );
         let errors = read("tab-width = 20").errors;
         assert_eq!(errors[0].to_string(), format!("{MAIN}:1: tab-width 20 is outside 1–16"));
@@ -2655,7 +2682,7 @@ syntax-boundaries = false
 tab-width = 4
 font =
 font-size = 10
-toolbar-font-size = 8.4
+toolbar-font-size =
 window-size = 1400x900
 scroll-sync = true
 scrollbars = always
@@ -2768,7 +2795,7 @@ max-file-size-mib = 256
             tab_width: 2,
             font: Some("Iosevka Term".to_owned()),
             font_size: 12.5,
-            toolbar_font_size: 9.5,
+            toolbar_font_size: Some(9.5),
             window_size: WindowSize { width: 1600, height: 1000 },
             scroll_sync: false,
             scrollbars: Scrollbars::WhenScrolling,
@@ -3004,11 +3031,14 @@ max-file-size-mib = 256
             description("tab-width"),
             "Columns between tab stops, 1–16. The Tab key types that many spaces."
         );
-        assert_eq!(description("font-size"), "Text size in points, 6–72.");
+        assert_eq!(
+            description("font-size"),
+            "The base size in points, 6–24: the text of the panes. Every other size follows it."
+        );
         assert_eq!(
             description("toolbar-font-size"),
-            "The toolbar's text size in points, 6–12: its labels, its conflict badge and its \
-             menus."
+            "A fixed text size in points for the toolbar, 6–12: its labels, its conflict badge and \
+             its menus. Empty: 0.84 of font-size."
         );
         assert_eq!(
             description("window-size"),

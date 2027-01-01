@@ -3,18 +3,20 @@
 //! inherited pill over an inherited conflict in the result takes the same shape in the
 //! inherited colour.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::base::ObservedElement;
 use gpui_kit::{
     Div, ElementId, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Pixels, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
-    hsla, px,
+    hsla,
 };
 
 /// How far a pill stands in from its pane's right edge: past the 12 px ruler and the
 /// scrollbar, on the 4 px grid.
-pub(crate) const MOVE_PILL_INSET: Pixels = px(16.);
+pub(crate) const MOVE_PILL_INSET: Rems = at_base(16.);
 /// A pill's padding either side of its text, on the 4 px grid.
-const MOVE_PILL_PADDING: Pixels = px(4.);
+const MOVE_PILL_PADDING: Rems = at_base(4.);
 /// Degrees in a turn, for hues given in degrees.
 const DEGREES: f32 = 360.;
 /// A pill's fill: pale blue, translucent so the text under it shows through.

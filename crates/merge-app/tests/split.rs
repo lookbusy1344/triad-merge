@@ -2,7 +2,7 @@
 //! of the current file and the new commits. Each change is sent to a commit or kept in `@`
 //! by a click, a dot or a key, and Split writes the choices.
 
-mod jj_repo {
+pub(crate) mod jj_repo {
 
     use crate::common::tool_window::{
         BUTTON_HEIGHT, BUTTONS_RIGHT, ICON_BUTTON, ROUTE_COLUMN, ROW_HEIGHT, SIDE, TITLE_LEFT,
@@ -36,7 +36,7 @@ mod jj_repo {
 
     /// `base` holds `a.txt` and `b.txt`; `@` on it changes them on disk: changes 1 and 2 in
     /// `a.txt`, change 3 in `b.txt`.
-    fn working_copy() -> (Fixture, Committed) {
+    pub(crate) fn working_copy() -> (Fixture, Committed) {
         let fixture = Fixture::new();
         let base = fixture.commit_on(&[], "base", &[("a.txt", A_BEFORE), ("b.txt", B_BEFORE)]);
         fixture.check_out(&[&base]);
@@ -46,12 +46,12 @@ mod jj_repo {
         (fixture, base)
     }
 
-    type Started = crate::common::Started<SplitWindow>;
-    type Reports = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+    pub(crate) type Started = crate::common::Started<SplitWindow>;
+    pub(crate) type Reports = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
     /// The split window at `fixture`'s root, once its list and first file have landed,
     /// recording the codes it exits with and its reports.
-    fn start(cx: &mut TestAppContext, fixture: &Fixture) -> (Started, Reports) {
+    pub(crate) fn start(cx: &mut TestAppContext, fixture: &Fixture) -> (Started, Reports) {
         start_on(cx, fixture, None)
     }
 
@@ -78,7 +78,7 @@ mod jj_repo {
             listed: None,
             proposal: None,
             json,
-            settings: WindowSettings::default(),
+            settings: crate::common::settings(),
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
         };
         let reports = Reports::default();

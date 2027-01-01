@@ -167,6 +167,7 @@ Push only on explicit request. To push `main`, run `jj bookmark set main -r @-`,
 | Compare the jj-lib and gpui-kit pins with crates.io (report only) | `script/check-pins` |
 | Benchmarks against spec §9 | `cargo bench -p merge-core --bench merge`, `cargo bench -p merge-syntax --bench boundaries`, `cargo bench -p merge-cli --bench memory`, then `script/check-bench` |
 | Costs with no spec target (`DESIGN.md` §D5.5, §C5.5) | `cargo bench -p merge-cli --bench resolve`, `--bench annotate` |
+| Check each window at base sizes from 6 to 24 points, before a release and after a change to a size | `script/test-scales` (`docs/STYLE.md` § Scale) |
 | Measure the running app against spec §9 | `script/measure-app` (`DESIGN.md` §A6.7) |
 | Compare with VS Code's merge editor, for README § Performance | `script/compare-vscode [runs]` |
 | Lines of Rust, for README § Code size | `script/code-size` |

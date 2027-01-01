@@ -2,12 +2,13 @@
 //! copies, the values the user chooses, the files of the solution, the write and the exit
 //! code.
 
-mod jj_repo {
+pub(crate) mod jj_repo {
     use std::cell::RefCell;
     use std::rc::Rc;
 
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AnyWindowHandle, ElementId, Entity, Pixels, Role, TestAppContext, px};
+    use merge_app::ExitCode;
     use merge_app::MergeWindow;
     use merge_app::converge_window::{
         self, ConvergeStart, ConvergeWindow, EMPTY_ID, FIELD_ID, FILES_SUMMARY_ID, FOOTER_ID,
@@ -18,7 +19,6 @@ mod jj_repo {
     use merge_app::notice::FAILURE_ID;
     use merge_app::stack_window::StackWindow;
     use merge_app::window::{cell_id, collapse_id, copy_chip_ids, title_box_id};
-    use merge_app::{ExitCode, WindowSettings};
     use merge_core::diff::DiffOptions;
     use merge_core::diff2::Side;
     use merge_core::document::MergeOptions;
@@ -125,8 +125,8 @@ mod jj_repo {
         (Copies { fixture, base, one, top, low }, left, right)
     }
 
-    struct Started {
-        window: AnyWindowHandle,
+    pub(crate) struct Started {
+        pub(crate) window: AnyWindowHandle,
         view: Entity<ConvergeWindow>,
         finished: crate::common::Finished,
         reports: Rc<RefCell<Vec<String>>>,
@@ -140,7 +140,7 @@ mod jj_repo {
         }
     }
 
-    fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
+    pub(crate) fn start(cx: &mut TestAppContext, fixture: &Fixture) -> Started {
         start_on(cx, fixture, &[])
     }
 
@@ -205,7 +205,7 @@ mod jj_repo {
             options: MergeOptions::default(),
             listed: None,
             diff: DiffOptions::default(),
-            settings: WindowSettings::default(),
+            settings: crate::common::settings(),
             discovery: merge_session::repository::Discovery::new(env),
             watch: false,
             review: None,
@@ -951,7 +951,7 @@ mod jj_repo {
 
     /// A change with three copies, which conflict in `g`, in the order that the window lists
     /// them. All three change `a`. The first two change `c`, and the third keeps it.
-    fn three_conflicting() -> (Fixture, [Committed; 3]) {
+    pub(crate) fn three_conflicting() -> (Fixture, [Committed; 3]) {
         three_conflicting_with("one\n")
     }
 

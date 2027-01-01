@@ -5,7 +5,7 @@
 use gpui_kit::base::input::DisplayMap;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext};
-use merge_app::{Finish, MergeWindow, Opening, WindowSettings};
+use merge_app::{Finish, MergeWindow, Opening, Typography, WindowSettings};
 use merge_core::document::MergeDocument;
 pub use merge_core::testing::{doc, text, three};
 use vcs_jj::testing::{Committed, Fixture};
@@ -13,6 +13,26 @@ use vcs_jj::testing::{Committed, Fixture};
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     merge_app::init(cx);
+}
+
+thread_local! {
+    /// The base size of the windows that a test opens, in points; none for the default.
+    static BASE_SIZE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Open the windows from here on at the base size `points`.
+pub fn set_base_size(points: f32) {
+    BASE_SIZE.set(Some(points));
+}
+
+/// The default settings, at the base size of [`set_base_size`].
+pub fn settings() -> WindowSettings {
+    let typography = BASE_SIZE.get().map_or_else(Typography::default, |points| Typography {
+        size: gpui_kit::px(points),
+        toolbar_size: gpui_kit::px(points * merge_config::settings::TOOLBAR_FONT_SCALE),
+        ..Typography::default()
+    });
+    WindowSettings { typography, ..WindowSettings::default() }
 }
 
 pub fn open(cx: &mut TestAppContext, doc: MergeDocument) -> (AnyWindowHandle, Entity<MergeWindow>) {

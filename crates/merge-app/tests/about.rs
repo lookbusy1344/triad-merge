@@ -38,7 +38,7 @@ fn window_count(cx: &mut TestAppContext) -> usize {
 }
 
 /// Opens a merge window, then the About window. Returns both handles.
-fn shown(cx: &mut TestAppContext) -> (AnyWindowHandle, AnyWindowHandle) {
+pub(crate) fn shown(cx: &mut TestAppContext) -> (AnyWindowHandle, AnyWindowHandle) {
     let (merge, _) = open(cx, doc("a\n", "b\n", "c\n"));
     show(cx);
     let about = cx

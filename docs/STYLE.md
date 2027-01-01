@@ -26,7 +26,27 @@ Before you build or change a view, find the Zed view that does the same job. Rea
 
 ## Units
 
-A px is the `Pixels` of GPUI, a logical pixel. On macOS it is a point. The settings of the spec in points map to `px()` without change. One rem is the `font_size` of the theme, 16 px. The `Root` of gpui-component sets it on each window. Spacing helpers follow Tailwind: `gap_1` is 4 px, `gap_2` 8 px, `p_3` 12 px, `gap_4` 16 px. Sizes are on a 4 px grid, with 2 px for insets.
+A px is the `Pixels` of GPUI, a logical pixel. On macOS it is a point. The settings of the spec in points map to `px()` without change. Each size in this file is the size at the default base size (§ Scale), where one rem is 16 px. Spacing helpers follow Tailwind: `gap_1` is 4 px, `gap_2` 8 px, `p_3` 12 px, `gap_4` 16 px. Sizes are on a 4 px grid, with 2 px for insets.
+
+## Scale
+
+The `font-size` setting is the base size of the windows, 10 by default and 6 to 24. Each other size follows it in proportion. At 20, each size in this file is two times as large.
+
+`scale::install` makes the base the `font_size` of the theme: 1.6 times the setting, so 16 px at the default. The `Root` of gpui-component gives it to each window as the rem. The radii of the theme follow it too.
+
+- Give each length as a `Rems`, through `scale::at_base`: `at_base(24.)` is 24 px at the default. The Tailwind helpers (`gap_2`, `text_xs`) are rems already.
+- Use `scale::pixels` where GPUI takes only pixels, such as the size of a window.
+- A component that sets its padding in pixels gets one in rems: `scale::small_field` for an input.
+
+These sizes do not follow the base:
+
+- borders, dividers and the caret, which are 1 px
+- shadows
+- the `window-size` setting, which has its own points
+- the traffic lights of macOS and the window buttons of Windows, which the system or gpui-component sizes
+- the padding of a text area at the left and right of its text, which gpui-component fixes at 8 px
+
+`script/test-scales` opens each window at sizes from 6 to 24 and measures each element against its size at the default. It also checks that each control is in a window of 1280 × 740 px. The commit gate and the push checks leave these tests out.
 
 ## Type
 
@@ -34,17 +54,17 @@ A px is the `Pixels` of GPUI, a logical pixel. On macOS it is a point. The setti
 |---|---|---|
 | Dialog and menu text, tab labels, field labels, errors | 12 px | `text_xs()` |
 | The base text of a window, under its controls | 14 px | `text_sm()` |
-| Toolbar labels, the conflict badge, and the menus that the toolbar opens | the `toolbar-font-size` setting, 8.4 px by default | `Typography::toolbar_size` |
+| Toolbar labels, the conflict badge, and the menus that the toolbar opens | 0.84 of the base, 8.4 px by default | `Typography::toolbar_size` |
 | Editor and pane text | the `font-size` setting, 10 px by default (spec §6.4) | `Typography` |
 
 Chrome uses the UI font of the theme, as Zed does: the toolbar, the headings, the status bar, the dialogs and the tool windows. The panes and editors use the `font` setting. If it is not set, they use the monospace font of the theme (`Typography::editor_font`). An ID on its chip uses the monospace font of the theme (§ Controls).
 
 The scale of Zed is 14, 12 and 10 px. The chrome of triad uses 12 px. Two settings set the size of text:
 
-- `font-size` sets the editors and panes.
-- `toolbar-font-size` sets the toolbar, its badge, its menus and the labels of its Save and Save & Exit buttons. They use one value, so they change together.
+- `font-size` sets the editors and panes, and is the base of each other size (§ Scale).
+- `toolbar-font-size` fixes the text of the toolbar, its badge, its menus and the labels of its Save and Save & Exit buttons. They use one value, so they change together.
 
-Other chrome sizes are constants. Secondary text, such as field labels, uses `muted_foreground`. Text has normal weight. Semibold marks a heading: the heading of a pane, the message of a prompt, the group heading of a list. Italic marks deletion notes and spacer notes.
+Other chrome sizes are constants in rems. Secondary text, such as field labels, uses `muted_foreground`. Text has normal weight. Semibold marks a heading: the heading of a pane, the message of a prompt, the group heading of a list. Italic marks deletion notes and spacer notes.
 
 ## Errors
 

@@ -18,6 +18,7 @@ use merge_view::nav::Sides;
 
 use crate::i18n::{self, Locale};
 use crate::menu_button::{Item, MenuButton, Run};
+use crate::scale;
 use crate::window::TOOLBAR_ID;
 use crate::{
     ClearChoice, Find, GoToLine, NextConflict, NextDifference, PreviousConflict,
@@ -228,6 +229,14 @@ impl Control {
         labels < self.label_dropped_at()
     }
 
+    /// The number of buttons of the control.
+    const fn buttons(self) -> f32 {
+        match self {
+            Self::Button(_) | Self::More => 1.,
+            Self::Pair(..) => 2.,
+        }
+    }
+
     /// The width the control's label adds to it, besides the label's text. A pair's label stands
     /// between its buttons and adds its text alone.
     const fn label_extra(self) -> Pixels {
@@ -284,6 +293,8 @@ pub struct LabelSteps {
     pub all: Pixels,
     pub no_more: Pixels,
     pub navigation: Pixels,
+    /// The narrowest window that shows each button, without labels.
+    pub none: Pixels,
 }
 
 /// gpui-component's small `Button` with a label: 8 px padding at each side, a 14 px icon and a
@@ -292,7 +303,13 @@ const SMALL_BUTTON_PADDING: f32 = 8.;
 const SMALL_BUTTON_ICON: f32 = 14.;
 const SMALL_BUTTON_GAP: f32 = 4.;
 const ICON_BUTTON_SIZE: f32 = 24.;
-/// The width a label adds to a small button, besides its text: 10 px.
+/// The gaps between the controls of a group and between the groups (`gap_1`, `gap_4`).
+const CONTROL_GAP: f32 = 4.;
+const GROUP_GAP: f32 = 16.;
+/// The room that the traffic lights of macOS take, in each window width here. Its size does not
+/// follow the base size.
+const TRAFFIC_LIGHTS_ROOM: Pixels = px(80.);
+/// The width a label adds to a small button at the default base size, besides its text: 10 px.
 const LABELLED_BUTTON_EXTRA: Pixels =
     px(2. * SMALL_BUTTON_PADDING + SMALL_BUTTON_ICON + SMALL_BUTTON_GAP - ICON_BUTTON_SIZE);
 
@@ -374,7 +391,7 @@ pub(crate) const DIFF_GROUPS: [&[Control]; 4] = [
 /// short badge: its English threshold, less the text of its English labels, its Save & Exit
 /// and its short reference badge at the default size, plus the same text in the run's
 /// language at `text_size`. Each text is rounded up to a whole pixel, as the layout sizes a
-/// text element. The buttons, gaps and padding stay the same.
+/// text element. The buttons, gaps and padding follow the base size.
 #[must_use]
 pub fn labels_min_width(toolbar: Toolbar, text_size: Pixels, window: &Window) -> Pixels {
     min_width(toolbar, BadgeForm::Short, text_size, window)
@@ -393,18 +410,20 @@ pub fn full_badge_min_width(toolbar: Toolbar, text_size: Pixels, window: &Window
 #[must_use]
 pub fn label_steps(toolbar: Toolbar, text_size: Pixels, window: &Window) -> LabelSteps {
     let locale = i18n::current();
+    let factor = scale::factor_in(window);
     let dropped_at = |step: Labels| {
         controls(toolbar)
             .filter(|control| control.label_dropped_at() == step)
             .filter_map(|control| {
                 let text = control.label_in(locale)?;
-                Some(text_width(text, text_size, window) + control.label_extra())
+                Some(text_width(text, text_size, window) + control.label_extra() * factor)
             })
             .fold(Pixels::ZERO, |total, width| total + width)
     };
     let all = labels_min_width(toolbar, text_size, window);
     let no_more = all - dropped_at(Labels::NoMore);
-    LabelSteps { all, no_more, navigation: no_more - dropped_at(Labels::Navigation) }
+    let navigation = no_more - dropped_at(Labels::Navigation);
+    LabelSteps { all, no_more, navigation, none: navigation - dropped_at(Labels::None) }
 }
 
 fn controls(toolbar: Toolbar) -> impl Iterator<Item = Control> {
@@ -429,8 +448,41 @@ fn min_width(toolbar: Toolbar, form: BadgeForm, text_size: Pixels, window: &Wind
     };
     // The English threshold makes room for the short badge of a three-way merge.
     let english_badge = toolbar.badge().map(|_| Badge::Counts);
-    toolbar.english_labels_min_width() + width(i18n::current(), toolbar.badge(), form, text_size)
-        - width(Locale::En, english_badge, BadgeForm::Short, crate::TOOLBAR_FONT_SIZE)
+    let controls = toolbar.english_labels_min_width()
+        - width(Locale::En, english_badge, BadgeForm::Short, crate::TOOLBAR_FONT_SIZE);
+    TRAFFIC_LIGHTS_ROOM
+        + (controls - TRAFFIC_LIGHTS_ROOM) * scale::factor_in(window)
+        + width(i18n::current(), toolbar.badge(), form, text_size)
+}
+
+/// The groups of `toolbar` that fit in a window of `width` with text of `text_size`. Without a
+/// label to drop, a narrower window drops the groups at the right, whose actions are in the
+/// menus too. The first group stays.
+pub(crate) fn fitting_groups(
+    toolbar: Toolbar,
+    width: Pixels,
+    text_size: Pixels,
+    window: &Window,
+) -> &'static [&'static [Control]] {
+    let factor = scale::factor_in(window);
+    let mut groups = toolbar.groups();
+    let mut least = label_steps(toolbar, text_size, window).none;
+    while width < least
+        && let [kept @ .., last] = groups
+        && !kept.is_empty()
+    {
+        least -= group_width(last) * factor;
+        groups = kept;
+    }
+    groups
+}
+
+/// The width of `group` without labels at the default base size, with the gap before it.
+fn group_width(group: &[Control]) -> Pixels {
+    let buttons: Pixels =
+        group.iter().map(|control| px(control.buttons() * ICON_BUTTON_SIZE)).sum();
+    let gaps = group.iter().skip(1).map(|_| px(CONTROL_GAP)).sum::<Pixels>();
+    buttons + gaps + px(GROUP_GAP)
 }
 
 /// Save, an icon button as the tools are, and Save & Exit, the window's default action
@@ -818,7 +870,8 @@ mod tests {
 
     #[test]
     fn each_step_of_the_labels_shows_from_its_minimum_width() {
-        let steps = LabelSteps { all: px(300.), no_more: px(200.), navigation: px(100.) };
+        let steps =
+            LabelSteps { all: px(300.), no_more: px(200.), navigation: px(100.), none: px(50.) };
         let one = px(1.);
         assert_eq!(Labels::for_width(steps.all, steps), Labels::All);
         assert_eq!(Labels::for_width(steps.all - one, steps), Labels::NoMore);

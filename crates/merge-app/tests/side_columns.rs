@@ -7,13 +7,14 @@ use merge_app::window::{
     CONFLICT_BADGE_ID, cell_id, collapse_id, input_match_next_id, strip_cell_id, strip_heading_id,
     strip_mark_id, strip_number_id,
 };
-use merge_app::{MergeWindow, WindowSettings};
+use merge_app::{MergeWindow, ToggleBasePane, WindowSettings};
 use merge_core::document::{Labels, MergeDocument, MergeOptions};
 use merge_core::merge3::{Inputs, Source};
 use merge_view::rows::RowIx;
 
 use crate::common::{
-    bounds, click_and_wait, doc, is_toggled, label, open, open_with, shown, text, viewport_width,
+    act, bounds, click_and_wait, doc, is_toggled, label, open, open_with, shown, text,
+    viewport_width,
 };
 use crate::input_find::{searching, set_query};
 
@@ -264,7 +265,9 @@ fn the_panes_that_the_user_opens_stay_open(cx: &mut TestAppContext) {
     cx.simulate_window_resize(window, size(px(600.), px(800.)));
     assert_eq!(titles(cx, &view), names("Side", 1..=6));
     // The first base opens for the button, over the limit too. The others are strips.
-    click_and_wait(cx, window, Tool::BasePane.id());
+    // The window is too narrow for the button, so the menu's action does it.
+    act(cx, window, |window, cx| window.dispatch_action(Box::new(ToggleBasePane), cx));
+    cx.run_until_parked();
     let with_base = [names("Base", 1..=1), names("Side", 1..=6)].concat();
     assert_eq!(titles(cx, &view), with_base);
     assert!(shown(cx, window, strip_heading_id(Source::Base(1))));

@@ -28,7 +28,7 @@ fn inputs() -> TempDir {
     dir
 }
 
-fn opened(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<OpenDialog>) {
+pub(crate) fn opened(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<OpenDialog>) {
     let (window, view, _) = opened_recording(cx);
     (window, view)
 }
@@ -37,9 +37,8 @@ fn opened_recording(
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<OpenDialog>, common::Finished) {
     let finished = common::Finished::default();
-    let (window, view) = common::open_rendered(cx, |cx| {
-        open_recording(WindowSettings::default(), finished.finish(), cx)
-    });
+    let (window, view) =
+        common::open_rendered(cx, |cx| open_recording(common::settings(), finished.finish(), cx));
     (window, view, finished)
 }
 

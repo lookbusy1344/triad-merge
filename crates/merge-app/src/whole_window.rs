@@ -4,9 +4,11 @@
 //! OUTPUT becomes. Enter or Save & Exit writes it and ends the run with 0; Escape, Cancel or
 //! the close button leaves OUTPUT alone and ends it with 2.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::{
     App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Window, px,
+    Pixels, Render, SharedString, Window,
 };
 use merge_config::settings::{Colours, Theme};
 use merge_core::merge3::{LEFT, RIGHT};
@@ -37,8 +39,8 @@ pub fn version_id(side: usize) -> ElementId {
 
 /// The window's size (`docs/STYLE.md`): the title bar, two rows, and room for an error of two
 /// lines.
-const WINDOW_WIDTH: Pixels = px(520.);
-const WINDOW_HEIGHT: Pixels = px(136.);
+const WINDOW_WIDTH: Rems = at_base(520.);
+const WINDOW_HEIGHT: Rems = at_base(136.);
 
 /// What the window opens with.
 pub struct WholeStart {
@@ -47,6 +49,8 @@ pub struct WholeStart {
     pub target: Target,
     pub theme: Theme,
     pub colours: Colours,
+    /// The base size: the text of the panes.
+    pub text: Pixels,
 }
 
 pub struct WholeWindow {
@@ -65,13 +69,14 @@ pub struct WholeWindow {
 ///
 /// The task fails when the platform refuses the window.
 pub fn start(start: WholeStart, finish: Finish, cx: &mut App) -> Opening<WholeWindow> {
-    let WholeStart { title, target, theme, colours } = start;
+    let WholeStart { title, target, theme, colours, text } = start;
     let title = strings::visible(&strings::shown_path(&title).into_owned().into());
     tool_window::open(
         tool_window::Look {
             theme,
             colours,
-            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            text,
+            size: gpui_kit::size(WINDOW_WIDTH.into(), WINDOW_HEIGHT.into()),
             title: Some(title.clone()),
         },
         |this: &mut WholeWindow, _, cx| this.close_requested(cx),

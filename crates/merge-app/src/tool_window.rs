@@ -7,12 +7,16 @@
 use crate::closing::Written;
 use crate::decorations::{self, Fit};
 use crate::pick_list;
+use crate::scale::at_base;
 use crate::window::{OpenError, Opening};
 use crate::{ExitCode, Finish, alert, ignore_closed_view, menu_bar};
+use gpui_kit::AbsoluteLength;
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ObservedElement;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Render, Role,
@@ -23,36 +27,39 @@ use gpui_kit::{
 /// The key context of a tool window, in which Cancel and Save & Exit bind.
 pub(crate) const CONTEXT: &str = "TriadToolWindow";
 /// The header, as tall as Zed's panel headers (`docs/STYLE.md`).
-const HEADER_HEIGHT: Pixels = px(32.);
+const HEADER_HEIGHT: Rems = at_base(32.);
 /// The height of the header's summary: a button's, so it lines up with the buttons.
-const SUMMARY_HEIGHT: Pixels = crate::button::HEIGHT;
+const SUMMARY_HEIGHT: Rems = crate::button::HEIGHT;
 /// The space between the header's or status line's text and the window's sides. With the
 /// list's inset and a row's padding, a row's text lines up with it.
-pub(crate) const SIDE: Pixels = px(12.);
+pub(crate) const SIDE: Rems = at_base(12.);
 /// The space above and below the status line's text (`docs/STYLE.md`).
-const STATUS_PADDING: Pixels = px(4.);
+const STATUS_PADDING: Rems = at_base(4.);
 /// The space at each side of a note in the header, inside the fill of a warning: the side
 /// padding of a small button in Zed (`docs/STYLE.md`).
-const NOTE_INSET: Pixels = px(4.);
+const NOTE_INSET: Rems = at_base(4.);
 
 /// What a tool window looks like when it opens.
 pub(crate) struct Look {
     pub theme: merge_config::settings::Theme,
     pub colours: merge_config::settings::Colours,
-    pub size: Size<Pixels>,
+    /// The base size: the text of the panes.
+    pub text: Pixels,
+    pub size: Size<AbsoluteLength>,
     pub title: Option<SharedString>,
 }
 
-/// Open a tool window of `size` that holds the `theme` setting and `colours`' ID chips. `close` says whether its close
-/// button may close it.
+/// Open a tool window of `size` at the base size `text`, which holds the `theme` setting and
+/// `colours`' ID chips. `close` says whether its close button may close it.
 pub(crate) fn open<V: Render>(
-    Look { theme, colours, size, title }: Look,
+    Look { theme, colours, text, size, title }: Look,
     close: fn(&mut V, &mut Window, &mut Context<V>) -> bool,
     finish: &Finish,
     cx: &mut App,
     build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
 ) -> Opening<V> {
-    crate::apply_theme(theme, &colours, cx);
+    crate::apply_theme(theme, &colours, text, cx);
+    let size = size.map(|side| side.to_pixels(cx.theme().font_size));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),
         ..menu_bar::window_options(cx)
@@ -419,7 +426,7 @@ fn overflow_check(text: SharedString) -> impl IntoElement {
             let size = style.font_size.to_pixels(window.rem_size());
             let run = style.to_run(text.len());
             let width = window.text_system().shape_line(text.clone(), size, &[run], None).width;
-            let space = bounds.size.width - NOTE_INSET - NOTE_INSET;
+            let space = bounds.size.width - NOTE_INSET.to_pixels(window.rem_size()) * 2.;
             if width > space + OVERFLOW_TOLERANCE
                 && OVERFLOWED.with(|seen| seen.borrow_mut().insert(text.clone()))
             {

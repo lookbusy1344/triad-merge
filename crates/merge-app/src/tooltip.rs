@@ -5,23 +5,25 @@
 //! gpui-kit's `Button::tooltip` builds that tooltip and offers no way to restyle it, so a
 //! button with a tooltip sits in [`wrap`], which holds the tooltip in its place.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Action, AnyView, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
 /// The chrome's text size (`docs/STYLE.md` § Type).
-pub(crate) const TEXT_SIZE: Pixels = px(12.);
+pub(crate) const TEXT_SIZE: Rems = at_base(12.);
 /// A line of tooltip text, on the 4 px grid.
-pub(crate) const LINE_HEIGHT: Pixels = px(16.);
+pub(crate) const LINE_HEIGHT: Rems = at_base(16.);
 /// Zed's 4 px above and below the text.
-pub(crate) const PADDING_Y: Pixels = px(4.);
+pub(crate) const PADDING_Y: Rems = at_base(4.);
 /// Zed's 8 px either side of the text.
-pub(crate) const PADDING_X: Pixels = px(8.);
+pub(crate) const PADDING_X: Rems = at_base(8.);
 /// Zed's tooltips stop at 288 px (`max_w_72`). triad's widest line is a full commit ID with
 /// its label, `Commit ID: ` and 40 hex digits, which a break inside would make unreadable.
-pub(crate) const MAX_WIDTH: Pixels = px(384.);
+pub(crate) const MAX_WIDTH: Rems = at_base(384.);
 
 /// A tooltip showing `text`, which may hold several lines.
 pub(crate) fn tooltip(text: impl Into<SharedString>) -> Tooltip {
@@ -78,6 +80,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         AbsoluteLength, AppContext as _, Context, DefiniteLength, Length, Render, TestAppContext,
+        rems,
     };
 
     use super::*;
@@ -129,18 +132,18 @@ mod tests {
     fn a_tooltip_takes_zed_s_text_spacing_and_triad_s_width() {
         let mut tip = tooltip("Change ID: x\nCommit ID: y");
         let style = tip.style();
-        assert_eq!(style.text.font_size, Some(AbsoluteLength::Pixels(px(12.))));
+        assert_eq!(style.text.font_size, Some(AbsoluteLength::Rems(rems(0.75))));
         assert_eq!(
             style.text.line_height,
-            Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(16.))))
+            Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(1.))))
         );
-        let edge = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(4.))));
-        let side = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(8.))));
+        let edge = Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(0.25))));
+        let side = Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(0.5))));
         assert_eq!((style.padding.top, style.padding.bottom), (edge, edge));
         assert_eq!((style.padding.left, style.padding.right), (side, side));
         assert_eq!(
             style.max_size.width,
-            Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(384.)))))
+            Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(24.)))))
         );
     }
 }

@@ -7,12 +7,14 @@ use std::rc::Rc;
 use gpui_kit::App;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig};
 
-/// Zed's `rounded_sm`: 0.25 rem at its 16 px rem. `ThemeConfig` takes whole pixels.
-pub(crate) const RADIUS: usize = 4;
+/// Zed's `rounded_sm`: 0.25 rem at its 16 px rem.
+pub(crate) const RADIUS: f32 = 4.;
+/// The same as `ThemeConfig` takes it, at the default base size.
+const WHOLE_RADIUS: usize = 4;
 
 fn with_radius(config: &ThemeConfig) -> Rc<ThemeConfig> {
     let mut config = config.clone();
-    config.radius = Some(RADIUS);
+    config.radius = Some(WHOLE_RADIUS);
     Rc::new(config)
 }
 

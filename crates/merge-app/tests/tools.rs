@@ -1220,6 +1220,34 @@ fn a_narrowing_window_drops_more_then_the_picks_then_the_navigation(cx: &mut Tes
     }
 }
 
+/// The views are six buttons of 24 px and five gaps of 4 px, 16 px after Undo and Redo: 180 px.
+const VIEWS_WIDTH: gpui_kit::Pixels = gpui_kit::px(180.);
+
+/// Spec §6.3: a window too narrow for its buttons drops the groups at the right, whose actions
+/// are in the menus too: the views, then Undo and Redo.
+#[gpui_kit::test]
+fn a_window_too_narrow_for_its_buttons_drops_the_views_then_undo(cx: &mut TestAppContext) {
+    let (window, _) = in_result(cx, twelve_conflicts());
+    for _ in 0..TO_CONFLICT_TEN {
+        click(cx, window, Tool::NextConflict.id());
+    }
+    let one = gpui_kit::px(1.);
+    let without_views = COMPACT_MIN_WIDTH - VIEWS_WIDTH;
+    for (width, views, undo) in [
+        (COMPACT_MIN_WIDTH, true, true),
+        (COMPACT_MIN_WIDTH - one, false, true),
+        (without_views, false, true),
+        (without_views - one, false, false),
+    ] {
+        resize(cx, window, width);
+        assert_eq!(shown(cx, window, Tool::BasePane.id()), views, "the views at {width:?}");
+        assert_eq!(shown(cx, window, Tool::Whitespace.id()), views, "the views at {width:?}");
+        assert_eq!(shown(cx, window, Tool::Undo.id()), undo, "Undo at {width:?}");
+        assert!(shown(cx, window, Tool::Left.id()), "the picks at {width:?}");
+        assert!(bounds(cx, window, SAVE_AND_EXIT_ID).right() <= width, "at {width:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn larger_toolbar_text_moves_each_step_out(cx: &mut TestAppContext) {
     let (window, _) = with_toolbar_text(cx, twelve_conflicts(), LARGE_TOOLBAR_TEXT);

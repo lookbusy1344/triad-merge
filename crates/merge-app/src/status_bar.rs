@@ -3,22 +3,24 @@
 //! muted chrome text in the UI font, 24 px tall under a 1 px border outside its height.
 
 use crate::pick_list;
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::{Theme, h_flex};
 use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement, Pixels, Role, SharedString,
     StatefulInteractiveElement as _, Styled, TestSupportExt as _, div, px,
 };
 
-/// The bar's height under its border, a list row's.
-const HEIGHT: Pixels = px(24.);
+/// The bar's height, its border included: a list row's and one pixel.
+const HEIGHT: Rems = at_base(25.);
 /// The border above the bar.
 const BORDER: Pixels = px(1.);
 /// Chrome text (`docs/STYLE.md` § Type).
-const TEXT_SIZE: Pixels = px(12.);
+const TEXT_SIZE: Rems = at_base(12.);
 /// Chrome text's line, as Zed's 12 px labels and triad's tooltips take.
-const LINE_HEIGHT: Pixels = px(16.);
+const LINE_HEIGHT: Rems = at_base(16.);
 /// The space between the bar's text and the window's sides, a toolbar's ends'.
-const SIDE: Pixels = px(8.);
+const SIDE: Rems = at_base(8.);
 
 /// The bar `id`, named `label` for assistive technology. Its items sit 8 px apart.
 pub(crate) fn bar(
@@ -33,7 +35,7 @@ pub(crate) fn bar(
         .aria_label(label)
         .flex_none()
         .w_full()
-        .h(HEIGHT + BORDER)
+        .h(HEIGHT)
         .gap_2()
         .px(SIDE)
         .border_t(BORDER)
@@ -52,7 +54,7 @@ pub(crate) fn item(id: &'static str, text: SharedString) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{AbsoluteLength, DefiniteLength, Length};
+    use gpui_kit::{AbsoluteLength, DefiniteLength, Length, rems};
 
     use super::*;
 
@@ -64,16 +66,16 @@ mod tests {
         let mut bar = bar("status", "a status".into(), &theme);
         let style = bar.style();
         assert_eq!(style.text.font_family, Some("UI".into()));
-        assert_eq!(style.text.font_size, Some(AbsoluteLength::Pixels(px(12.))));
+        assert_eq!(style.text.font_size, Some(AbsoluteLength::Rems(rems(0.75))));
         assert_eq!(
             style.text.line_height,
-            Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(16.))))
+            Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(1.))))
         );
         assert_eq!(
             style.size.height,
-            Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(25.)))))
+            Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(1.5625)))))
         );
-        let side = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(8.))));
+        let side = Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(0.5))));
         assert_eq!((style.padding.left, style.padding.right), (side, side));
         assert_eq!(style.border_widths.top, Some(AbsoluteLength::Pixels(px(1.))));
     }

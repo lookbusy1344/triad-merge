@@ -1,17 +1,19 @@
 //! The text of an error or a warning, alike in every window (`docs/STYLE.md` § Errors): 12 px
 //! chrome text on 16 px lines that wraps, in a status colour.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::{ActiveTheme as _, Theme, h_flex};
 use gpui_kit::{
     AnyElement, App, ClickEvent, ClipboardItem, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, PromptButton, PromptLevel, Role, SharedString,
-    StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _, Window, div, px,
+    ParentElement as _, PromptButton, PromptLevel, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _, Window, div,
 };
 
 use crate::strings;
 
 /// The height of a line of alert text: a tooltip's and the status bar's.
-pub(crate) const LINE_HEIGHT: Pixels = px(16.);
+pub(crate) const LINE_HEIGHT: Rems = at_base(16.);
 
 /// Ask what to do about a failure, with `buttons` and Copy Message. Copy Message puts `detail`
 /// on the clipboard and asks again, because a prompt closes on each button. Gives the index of

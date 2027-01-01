@@ -5,6 +5,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
+use crate::scale::{self, at_base};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Tab, Tabs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -14,7 +15,7 @@ use gpui_kit::{
     App, AppContext as _, Bounds, ClickEvent, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, Pixels, Rems, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
-    WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, px, rems, size,
+    WindowBounds, WindowOptions, div, prelude::FluentBuilder as _, rems,
 };
 use merge_core::document::Labels;
 use merge_session::invocation::MergeFiles;
@@ -30,18 +31,18 @@ use crate::window::{Opening, WindowSettings};
 use crate::{ExitCode, Finish, alert, form, ignore_closed_view, strings, toolbar};
 
 const ROOT_ID: &str = "open-dialog";
-const WINDOW_WIDTH: Pixels = px(440.);
+const WINDOW_WIDTH: Rems = at_base(440.);
 /// Tall enough for the four merge slots, the start button and `ERROR_LINES` of error.
-const WINDOW_HEIGHT: Pixels = px(236.);
+const WINDOW_HEIGHT: Rems = at_base(236.);
 /// The lines of error the dialog shows before the error scrolls.
 const ERROR_LINES: f32 = 1.;
 /// The slot names' column at its narrowest; a language with a longer name widens it.
-const LABEL_WIDTH: Pixels = px(52.);
+const LABEL_WIDTH: Rems = at_base(52.);
 /// The slot names' text size, `text_xs`.
 const LABEL_TEXT: Rems = rems(0.75);
 /// The room around a tab inside the tab strip, and between two tabs.
-const TAB_INSET: Pixels = px(2.);
-const TAB_HEIGHT: Pixels = px(22.);
+const TAB_INSET: Rems = at_base(2.);
+const TAB_HEIGHT: Rems = at_base(22.);
 
 /// The button that starts the merge or diff, also used by tests.
 pub const START_ID: &str = "start-merge";
@@ -99,7 +100,7 @@ fn label_width(window: &Window) -> Pixels {
             window.text_system().shape_line(name, size, &[run], None).width.ceil()
         })
         .into_iter()
-        .fold(LABEL_WIDTH, Pixels::max)
+        .fold(LABEL_WIDTH.to_pixels(window.rem_size()), Pixels::max)
 }
 
 /// What the dialog opens: a three-way merge or a two-way diff. Each has a tab.
@@ -246,11 +247,11 @@ pub fn open(
     finish: Finish,
     cx: &mut App,
 ) -> Opening<OpenDialog> {
-    crate::apply_theme(settings.theme, &settings.colours, cx);
+    crate::apply_theme(settings.theme, &settings.colours, settings.typography.size, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            scale::window_size(WINDOW_WIDTH, WINDOW_HEIGHT, cx),
             cx,
         ))),
         ..crate::menu_bar::plain_options(cx)
@@ -487,9 +488,13 @@ impl OpenDialog {
                     .text_color(cx.theme().muted_foreground)
                     .child(name.clone()),
             )
-            .child(div().flex_1().child(
-                Input::new(&self.fields[slot.index()]).id(slot.id()).aria_label(name).small(),
-            ))
+            .child(
+                div().flex_1().child(
+                    crate::scale::small_field(Input::new(&self.fields[slot.index()]))
+                        .id(slot.id())
+                        .aria_label(name),
+                ),
+            )
             .child(crate::tooltip::wrap(
                 slot.choose_id(),
                 Button::new(slot.choose_id())
@@ -510,6 +515,7 @@ impl OpenDialog {
         let (strip, raised, border) = (theme.muted, theme.background, theme.border);
         let (text, muted) = (theme.foreground, theme.muted_foreground);
         let radius = theme.radius;
+        let raised_radius = radius - scale::pixels(TAB_INSET, cx);
         Tabs::new(TABS_ID).flex().p(TAB_INSET).gap(TAB_INSET).rounded(radius).bg(strip).children(
             MODES.into_iter().enumerate().map(|(ix, mode)| {
                 let selected = mode == self.mode;
@@ -520,7 +526,7 @@ impl OpenDialog {
                     .set_position(ix + 1, MODES.len())
                     .h(TAB_HEIGHT)
                     .px_3()
-                    .rounded(radius - TAB_INSET)
+                    .rounded(raised_radius)
                     .text_xs()
                     .border_1()
                     .map(|tab| {

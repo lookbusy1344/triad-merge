@@ -2,14 +2,16 @@
 //! the status line. A failure goes to a card over the lower right corner, after Zed's `MessageNotification`
 //! (`crates/workspace/src/notifications.rs`) and `docs/STYLE.md` § Cards.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Action, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FocusHandle,
-    InteractiveElement as _, IntoElement as _, KeyBinding, MouseButton, ParentElement as _, Pixels,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, actions, deferred, div, px,
+    InteractiveElement as _, IntoElement as _, KeyBinding, MouseButton, ParentElement as _, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window, actions, deferred, div,
 };
 
 use crate::diff_window::DIFF_CONTEXT;
@@ -28,13 +30,13 @@ pub const CLOSE_ID: &str = "failure-close";
 
 const CONTEXT: &str = "TriadCard";
 /// Zed's width of a notification.
-const WIDTH: Pixels = px(448.);
+const WIDTH: Rems = at_base(448.);
 /// Zed's space between a notification and the edges.
-const MARGIN: Pixels = px(12.);
+const MARGIN: Rems = at_base(12.);
 /// The most height of the text, as a share of the window. A longer text scrolls.
 const TEXT_SHARE: f32 = 0.6;
 /// The most width of a problem in the status bar, so that the other items keep their space.
-const ITEM_WIDTH: Pixels = px(320.);
+const ITEM_WIDTH: Rems = at_base(320.);
 
 actions!(triad_notice, [GoToNotification, CloseNotification]);
 
@@ -346,7 +348,10 @@ pub(crate) fn over<V: 'static>(
         .absolute()
         .right(MARGIN)
         .bottom(MARGIN)
-        .w(WIDTH.min(window.viewport_size().width - MARGIN * 2.))
+        .w({
+            let rem = window.rem_size();
+            WIDTH.to_pixels(rem).min(window.viewport_size().width - MARGIN.to_pixels(rem) * 2.)
+        })
         .flex()
         .flex_col()
         .gap_2()
@@ -465,6 +470,8 @@ mod tests {
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Bounds, Entity, IntoElement, Render, TestAppContext, size,
     };
+
+    use gpui_kit::{Pixels, px};
 
     use super::*;
     use crate::ExitCode;

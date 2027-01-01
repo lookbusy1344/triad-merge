@@ -11,6 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::scale::{self, at_base};
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::input::CharMark;
 use gpui_kit::base::input::{self, GutterMark, GutterMarkColumn, SpacerNote};
@@ -147,27 +149,27 @@ pub const ROW_HEIGHT: Pixels = LINE_HEIGHT;
 /// window's background colour.
 const INHERITED_PILL_FILL: f32 = 0.85;
 /// The space between two pills on one row, as on a base row holding both sides' moves of one block.
-const MOVE_PILL_GAP: Pixels = px(4.);
+const MOVE_PILL_GAP: Rems = at_base(4.);
 /// The space between a top pane's conflict mark strip and its text: the editors' gutter
 /// margin (`LINE_NUMBER_RIGHT_MARGIN` in `vendor/gpui-base`).
-const LINE_NUMBER_GAP: Pixels = px(6.);
+pub(crate) const LINE_NUMBER_GAP: Rems = at_base(6.);
 /// The weight of a picked line's number in the top panes; others take the regular weight.
 const PICKED_WEIGHT: FontWeight = FontWeight::BOLD;
-const PICK_WIDTH: Pixels = px(18.);
+const PICK_WIDTH: Rems = at_base(18.);
 /// The width of the current region's bar before a top pane's pick target, as wide as the
 /// result's (`EDGE_STRIP_WIDTH` in `vendor/gpui-base`).
-const PICK_INSET: Pixels = px(3.);
+const PICK_INSET: Rems = at_base(3.);
 /// Space between a top pane's left edge and the current region's bar, as the result's editor
 /// insets its content, and so its bar, from its pane.
-const BAR_INSET: Pixels = px(6.);
+const BAR_INSET: Rems = at_base(6.);
 /// Space inside a pick target before its glyph, so the glyph stands clear of the current
 /// region's bar (`docs/STYLE.md` § Top panes).
-const PICK_GLYPH_GAP: Pixels = px(2.);
+const PICK_GLYPH_GAP: Rems = at_base(2.);
 /// The conflict mark after each input pane's line numbers: a label, then a strip in its
 /// colour, as the result's gutter marks (`GUTTER_MARK_LABEL_WIDTH` and
 /// `GUTTER_MARK_STRIP_WIDTH` in `vendor/gpui-base`).
-const INPUT_MARK_WIDTH: Pixels = px(12.);
-const INPUT_MARK_STRIP_WIDTH: Pixels = px(3.);
+const INPUT_MARK_WIDTH: Rems = at_base(12.);
+const INPUT_MARK_STRIP_WIDTH: Rems = at_base(3.);
 /// The line number slot of a filler row whose side deleted base lines there.
 const DELETED_ROW_MARK: &str = "−";
 /// What a pick target shows when its source is in the region's pick, when an unresolved
@@ -177,17 +179,17 @@ pub(crate) const KEPT_IN_PART: &str = "◐";
 pub(crate) const NOT_KEPT: &str = "○";
 const PANE_DIVIDER: Pixels = px(1.);
 /// The space before a fold row's text, past the pick target and the line numbers: 4 px grid.
-const FOLD_ROW_INDENT: Pixels = px(48.);
+const FOLD_ROW_INDENT: Rems = at_base(48.);
 /// Pane headings, relative to the text size.
 const HEADING_TEXT_SCALE: f32 = 0.9;
 /// A heading's role chip, relative to the text size.
 pub(crate) const CHIP_TEXT_SCALE: f32 = 0.75;
 const CHIP_ALPHA: f32 = 0.18;
-const CHIP_RADIUS: Pixels = px(3.);
-const HEADING_PADDING: Pixels = px(3.);
+const CHIP_RADIUS: Rems = at_base(3.);
+const HEADING_PADDING: Rems = at_base(3.);
 /// The least height of a pane heading: an 18 px button, `HEADING_PADDING` above and below it, and
 /// `ACCENT_HEIGHT` (STYLE.md § Pane headings).
-pub(crate) const HEADING_HEIGHT: Pixels = px(26.);
+pub(crate) const HEADING_HEIGHT: Rems = at_base(26.);
 /// The line height of heading text, relative to its size: the default of GPUI.
 const HEADING_LINE: f32 = 1.618;
 /// How much faster the role and the title of a pane heading shrink than the controls of its
@@ -202,22 +204,22 @@ const TITLE_BOX_ALPHA: f32 = 0.07;
 /// it is the 20 % of `ButtonCustomVariant`.
 const COLLAPSE_HOVER_ALPHA: f32 = 0.35;
 const COLLAPSE_ACTIVE_ALPHA: f32 = 0.5;
-const STRIP_NUMBER_PADDING: Pixels = px(2.);
+const STRIP_NUMBER_PADDING: Rems = at_base(2.);
 /// The strip of a collapsed pane (STYLE.md § Top panes).
-const STRIP_WIDTH: Pixels = px(24.);
+const STRIP_WIDTH: Rems = at_base(24.);
 /// The least width of a strip, as a share of the width that each column has when all are equal.
 /// Below 1, so the strips never fill the window.
 const MIN_STRIP_SHARE: f32 = 0.5;
 /// The least width that the strips leave to each open pane: that of a heading with the whole
 /// collapse button.
-const MIN_PANE_BESIDE_STRIPS: Pixels = px(40.);
+const MIN_PANE_BESIDE_STRIPS: Rems = at_base(40.);
 /// The most top panes that open without a click of the user (STYLE.md § Top panes).
 const MAX_OPEN_PANES: usize = 5;
 /// The least width of a top pane that opens without a click of the user: its gutter, some text,
 /// and a heading with a title, the collapse button and the controls of a search.
-const MIN_OPEN_PANE: Pixels = px(200.);
+const MIN_OPEN_PANE: Rems = at_base(200.);
 /// The bar in the pane's tone under each heading.
-const ACCENT_HEIGHT: Pixels = px(2.);
+const ACCENT_HEIGHT: Rems = at_base(2.);
 /// How long the journal waits after a command before it is written (spec §6.2).
 pub const JOURNAL_DEBOUNCE: Duration = Duration::from_millis(500);
 /// How long the result's origin column waits after a command before it is labelled again
@@ -969,19 +971,22 @@ pub fn default_panes(doc: &MergeDocument) -> PaneSet {
 }
 
 /// How many of `columns` top panes open in a window `width` wide, while the others are strips.
-fn open_panes(width: Pixels, columns: usize) -> usize {
+/// `rem` is the rem of the window.
+fn open_panes(width: Pixels, columns: usize, rem: Pixels) -> usize {
+    let (pane, strip) = (MIN_OPEN_PANE.to_pixels(rem), STRIP_WIDTH.to_pixels(rem));
     (1..=MAX_OPEN_PANES)
         .rev()
-        .find(|&open| MIN_OPEN_PANE * open + STRIP_WIDTH * columns.saturating_sub(open) <= width)
+        .find(|&open| pane * open + strip * columns.saturating_sub(open) <= width)
         .unwrap_or(1)
 }
 
-/// The width of each of `strips` strips beside `open` panes in a window `width` wide.
-fn strip_width(width: Pixels, open: usize, strips: usize) -> Pixels {
+/// The width of each of `strips` strips beside `open` panes in a window `width` wide. `rem` is
+/// the rem of the window.
+fn strip_width(width: Pixels, open: usize, strips: usize, rem: Pixels) -> Pixels {
     let count = |columns: usize| f32::from(u16::try_from(columns.max(1)).unwrap_or(u16::MAX));
     let least = width / count(open + strips) * MIN_STRIP_SHARE;
-    let share = (width - MIN_PANE_BESIDE_STRIPS * open) / count(strips);
-    share.max(least).min(STRIP_WIDTH)
+    let share = (width - MIN_PANE_BESIDE_STRIPS.to_pixels(rem) * open) / count(strips);
+    share.max(least).min(STRIP_WIDTH.to_pixels(rem))
 }
 
 /// Whether `doc` chooses which changes of one file to keep. Each change then takes one of its
@@ -998,12 +1003,12 @@ pub fn open(
     finish: Finish,
     cx: &mut App,
 ) -> Opening<MergeWindow> {
-    crate::apply_theme(settings.theme, &settings.colours, cx);
+    crate::apply_theme(settings.theme, &settings.colours, settings.typography.size, cx);
     let base = settings.base_pane && !selecting(&doc);
     let panes = default_panes(&doc).with_base(base, doc.inputs());
     let window_bounds = crate::window_bounds(settings.window_size, cx);
     let width = window_bounds.get_bounds().size.width;
-    let panes = panes.at_most(open_panes(width, panes.shown().len()));
+    let panes = panes.at_most(open_panes(width, panes.shown().len(), cx.theme().font_size));
     let rows = match RowMap::new(&doc, panes) {
         Ok(rows) => rows,
         Err(error) => return Task::ready(Err(error.into())),
@@ -1158,7 +1163,7 @@ impl MergeWindow {
         let mut this = Self {
             // Before `doc` and `rows` move into the window.
             move_ends: moves::move_ends(&doc, &rows),
-            strip_width: STRIP_WIDTH,
+            strip_width: scale::pixels(STRIP_WIDTH, cx),
             menu_bar: crate::menu_bar::WindowMenu::new(cx),
             fit: crate::decorations::Fit::default(),
             status: strings::status(settings.repo, &counts).into(),
@@ -2270,6 +2275,7 @@ impl MergeWindow {
                             .font_family(self.typography.editor_font(cx.theme()))
                             .text_size(self.typography.size)
                             .line_height(gpui_kit::relative(self.typography.spacing))
+                            .gutter_style(crate::gutter_style())
                             .bordered(false)
                             .h(gpui_kit::relative(1.)),
                     )
@@ -2304,7 +2310,7 @@ impl MergeWindow {
             .map(|(region, top)| {
                 gpui_kit::anchored()
                     .anchor(gpui_kit::Anchor::TopRight)
-                    .position(point(bounds.right() - MOVE_PILL_INSET, top))
+                    .position(point(bounds.right() - scale::pixels(MOVE_PILL_INSET, cx), top))
                     .child(self.inherited_pill(inherited_pill_id(region), cx))
                     .into_any_element()
             })
@@ -2416,7 +2422,7 @@ impl MergeWindow {
         });
         toolbar::bar(
             strings::toolbar(),
-            kind.groups(),
+            toolbar::fitting_groups(kind, width, text_size, window),
             WINDOW_CONTEXT,
             cx.theme(),
             Labels::for_width(width, toolbar::label_steps(kind, text_size, window)),
@@ -2476,7 +2482,7 @@ impl MergeWindow {
     ) {
         let inputs = self.session.document().inputs();
         let panes = self.panes.with_base(!self.panes.shows_base(), inputs);
-        let open = open_panes(window.viewport_size().width, panes.shown().len());
+        let open = open_panes(window.viewport_size().width, panes.shown().len(), window.rem_size());
         self.show_panes(panes.with_bases_at_most(open), cx);
     }
 
@@ -2631,7 +2637,7 @@ impl MergeWindow {
             let label = strings::collapse_pane(&h.title);
             let button = Button::new(collapse_id(source))
                 .custom(look)
-                .with_size(input_find::HEADING_BUTTON)
+                .with_size(scale::pixels(input_find::HEADING_BUTTON, cx))
                 .icon(COLLAPSE_ICON)
                 .accessibility_label(label.clone())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -3900,9 +3906,10 @@ fn text_on_row(accent: Hsla, band: Option<Hsla>, background: Hsla) -> Hsla {
 }
 
 /// The height of a pane heading over text of `text_size`: room for a button and for its own line.
-pub(crate) fn heading_height(text_size: Pixels) -> Pixels {
+pub(crate) fn heading_height(text_size: Pixels, cx: &App) -> Pixels {
     let line = (text_size * HEADING_TEXT_SCALE * HEADING_LINE).ceil();
-    (line + HEADING_PADDING * 2. + ACCENT_HEIGHT).max(HEADING_HEIGHT)
+    (line + scale::pixels(HEADING_PADDING * 2. + ACCENT_HEIGHT, cx))
+        .max(scale::pixels(HEADING_HEIGHT, cx))
 }
 
 /// A pane's heading: a role chip, when it has one, then its title, then the chip of the
@@ -3961,7 +3968,7 @@ pub(crate) fn pane_heading(
     v_flex()
         .flex_1()
         .min_w_0()
-        .h(heading_height(text_size))
+        .h(heading_height(text_size, cx))
         .bg(pick_list::shade(theme))
         .font_family(theme.font_family.clone())
         .when(divided, |d| d.border_l(PANE_DIVIDER).border_color(theme.border))
@@ -4257,7 +4264,8 @@ impl Render for MergeWindow {
         let ticks = self.view_ticks();
         self.menu_bar.show(ticks, window, cx);
         let (open, columns) = (self.panes.sources().len(), self.panes.shown().len());
-        self.strip_width = strip_width(window.viewport_size().width, open, columns - open);
+        self.strip_width =
+            strip_width(window.viewport_size().width, open, columns - open, window.rem_size());
         self.drive_measure(window, cx);
         let warning_tone = self.tones(cx).mark(Tone::Conflict);
         let controls = self.input_controls(cx);

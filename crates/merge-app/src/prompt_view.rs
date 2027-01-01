@@ -3,12 +3,14 @@
 //! first one, as a native alert does. Escape takes the button that keeps the user's work, and no other: `Start Over` throws
 //! a recovery journal away.
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::component::{ActiveTheme as _, Theme, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext as _, Context, Div, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, PromptButton,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PromptButton,
     PromptHandle, PromptLevel, PromptResponse, Render, RenderablePromptHandle, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, black, div, px,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, black, div,
 };
 
 use crate::elevation::{self, Elevation};
@@ -17,14 +19,14 @@ use crate::strings;
 const ENTER: &str = "enter";
 const ESCAPE: &str = "escape";
 const ID: &str = "prompt";
-const WIDTH: Pixels = px(380.);
+const WIDTH: Rems = at_base(380.);
 /// A dialog's edge and its content (`docs/STYLE.md` § Spacing).
-const PADDING: Pixels = px(12.);
+const PADDING: Rems = at_base(12.);
 /// Rows of a dialog (`docs/STYLE.md` § Spacing).
-const GAP: Pixels = px(8.);
+const GAP: Rems = at_base(8.);
 /// Dialog text (`docs/STYLE.md` § Type) on Zed's 16 px lines.
-const TEXT_SIZE: Pixels = px(12.);
-const LINE_HEIGHT: Pixels = px(16.);
+const TEXT_SIZE: Rems = at_base(12.);
+const LINE_HEIGHT: Rems = at_base(16.);
 /// Zed's scrim under a prompt: black at 20 %.
 const SCRIM_ALPHA: f32 = 0.2;
 
@@ -147,7 +149,7 @@ fn card(theme: &Theme) -> Div {
 #[cfg(test)]
 mod tests {
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AbsoluteLength, DefiniteLength, TestAppContext};
+    use gpui_kit::{AbsoluteLength, DefiniteLength, TestAppContext, rems};
 
     use crate::strings::prompt;
 
@@ -159,13 +161,13 @@ mod tests {
         theme.font_family = "UI".into();
         let mut card = card(&theme);
         let style = card.style();
-        let twelve = Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(12.))));
+        let twelve = Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(0.75))));
         assert_eq!((style.padding.top, style.padding.left), (twelve, twelve));
         assert_eq!(
             style.gap.height,
-            Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(px(8.))))
+            Some(DefiniteLength::Absolute(AbsoluteLength::Rems(rems(0.5))))
         );
-        assert_eq!(style.text.font_size, Some(AbsoluteLength::Pixels(px(12.))));
+        assert_eq!(style.text.font_size, Some(AbsoluteLength::Rems(rems(0.75))));
         assert_eq!(style.text.font_family, Some("UI".into()));
         assert_eq!(style.box_shadow, Some(Elevation::Modal.shadow(false)));
     }

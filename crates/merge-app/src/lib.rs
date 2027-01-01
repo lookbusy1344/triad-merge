@@ -56,6 +56,7 @@ mod route_view;
 mod row_wrap;
 mod ruler;
 mod run;
+pub mod scale;
 mod scrollbars;
 pub mod settings_banner;
 mod settings_file;
@@ -93,7 +94,7 @@ pub use form::{
     ComparedDiff, FileVersions, FormError, RevisionDiff, diff_view, open_form, open_versions,
 };
 pub use id_chip::{CopyIds, chip_id, install as install_id_colours, short_id_chip};
-pub use menu_bar::{Identity, window_top};
+pub use menu_bar::{Identity, TITLE_BAR_HEIGHT, titlebar_options, window_top};
 use merge_config::keybind::{KeyAction, KeyBindings};
 pub use merge_session::ExitCode;
 use merge_view::local_time::LocalOffset;
@@ -103,10 +104,12 @@ pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
 /// Give the windows `colours`' ID chips, and hold them, and the title bars and prompts macOS
 /// draws for them, to `theme`'s appearance. [`Theme::System`] takes the system's as the window
-/// opens (spec §6.4). In the application of another program, the theme stays.
+/// opens (spec §6.4). `text` is the base of each size. In the application of another program,
+/// the theme and the base stay.
 fn apply_theme(
     theme: merge_config::settings::Theme,
     colours: &merge_config::settings::Colours,
+    text: Pixels,
     cx: &mut App,
 ) {
     use gpui_kit::WindowAppearance;
@@ -121,6 +124,7 @@ fn apply_theme(
         Theme::Dark => WindowAppearance::Dark,
     };
     gpui_kit::component::Theme::change(appearance, None, cx);
+    scale::install(text, cx);
     cx.set_window_appearance(Some(appearance));
 }
 
@@ -140,7 +144,8 @@ const FONT_POINTS: f32 = merge_config::settings::DEFAULT_FONT_SIZE;
 const LINE_SPACING: f32 = merge_config::settings::DEFAULT_LINE_HEIGHT;
 pub(crate) const FONT_SIZE: Pixels = px(FONT_POINTS);
 /// The toolbar's default text size: its labels, its conflict badge and its menus.
-pub(crate) const TOOLBAR_FONT_SIZE: Pixels = px(merge_config::settings::DEFAULT_TOOLBAR_FONT_SIZE);
+pub(crate) const TOOLBAR_FONT_SIZE: Pixels =
+    px(FONT_POINTS * merge_config::settings::TOOLBAR_FONT_SCALE);
 /// The height of one line at the default size, in the editors and the merge window's rows
 /// alike. GPUI rounds an editor's line height to whole pixels.
 pub(crate) const LINE_HEIGHT: Pixels = px((FONT_POINTS * LINE_SPACING).round());
@@ -149,6 +154,11 @@ pub(crate) const LINE_HEIGHT: Pixels = px((FONT_POINTS * LINE_SPACING).round());
 #[must_use]
 pub fn window_size(size: merge_config::settings::WindowSize) -> Size<Pixels> {
     gpui_kit::size(px(size.width.into()), px(size.height.into()))
+}
+
+/// The gutter of an editor, whose gap to the text follows the base size.
+pub(crate) fn gutter_style() -> gpui_kit::component::input::GutterStyle {
+    gpui_kit::component::input::GutterStyle::default().with_gap(window::LINE_NUMBER_GAP)
 }
 
 /// Bounds of `size` centred on the primary display. `Bounds::centered` fits them in the

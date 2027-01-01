@@ -7,13 +7,15 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::scale::at_base;
+use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Pixels,
-    Render, Window, actions, px,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Render,
+    Window, actions,
 };
 use merge_core::text::Text;
 use merge_session::jj_native::{FileHistory, FileVersion};
@@ -77,8 +79,8 @@ pub(crate) const COMPARE_ICON: IconName = IconName::GitCompare;
 
 /// The window's size: a list beside the diff window, not over it, wide enough for a row's
 /// description beside its compare button (STYLE.md § Window sizes).
-const WINDOW_WIDTH: Pixels = px(600.);
-const WINDOW_HEIGHT: Pixels = px(560.);
+const WINDOW_WIDTH: Rems = at_base(600.);
+const WINDOW_HEIGHT: Rems = at_base(560.);
 
 /// What the history window opens with: the file, as the command line gave it, the limit,
 /// the settings its diff windows take, and the user's jj config.
@@ -203,7 +205,8 @@ pub fn start(start: HistoryStart, finish: Finish, cx: &mut App) -> Opening<Histo
         tool_window::Look {
             theme: start.settings.theme,
             colours: start.settings.colours,
-            size: gpui_kit::size(WINDOW_WIDTH, WINDOW_HEIGHT),
+            text: start.settings.typography.size,
+            size: gpui_kit::size(WINDOW_WIDTH.into(), WINDOW_HEIGHT.into()),
             title: Some(title.clone()),
         },
         |this: &mut HistoryWindow, _, cx| this.close_requested(cx),
@@ -477,6 +480,7 @@ impl Render for HistoryWindow {
                     .children(self.render_versions(cx))
                     .children(empty),
                 self.selection.scroll(),
+                cx,
             )),
         );
         notice::over(

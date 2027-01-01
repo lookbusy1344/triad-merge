@@ -58,6 +58,7 @@ fn opened(cx: &mut TestAppContext, left: Option<&[u8]>, right: &[u8]) -> Opened 
         target,
         theme: Theme::Dark,
         colours: DEFAULT_COLOURS,
+        text: gpui_kit::px(10.),
     };
     let started = crate::common::start_tool(cx, start, whole_window::start);
     Opened { dir, started }

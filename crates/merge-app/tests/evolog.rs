@@ -2,7 +2,7 @@
 //! the change's edits since the selected version, each opening in the diff window, and the
 //! exit code.
 
-mod jj_repo {
+pub(crate) mod jj_repo {
 
     use crate::common::tool_window::{Kind, ROW_PADDING, assert_frame, assert_refresh};
     use crate::common::{
@@ -10,13 +10,13 @@ mod jj_repo {
     };
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use merge_app::ExitCode;
     use merge_app::diff_window::DiffWindow;
     use merge_app::dir_window::DirWindow;
     use merge_app::evolog_window::{
         self, EvologStart, EvologWindow, FILES_NOTE_ID, FILES_SUMMARY_ID, REFRESH_ID, SUMMARY_ID,
         file_id, version_id,
     };
-    use merge_app::{ExitCode, WindowSettings};
     use merge_app::{MergeWindow, chip_id};
     use merge_core::diff::DiffOptions;
     use merge_core::diff2::Side;
@@ -31,7 +31,7 @@ mod jj_repo {
     /// `parent` holding `a.txt`, `child` on it adding `b.txt` as `x\n`; `parent` rewritten,
     /// which rebases `child`; then `child` edited to hold `b.txt` as `y\n`. Gives the child's
     /// versions, oldest first.
-    fn edited_after_a_rebase(fixture: &Fixture) -> [Committed; 3] {
+    pub(crate) fn edited_after_a_rebase(fixture: &Fixture) -> [Committed; 3] {
         let parent = fixture.commit_on(&[], "parent", &[("a.txt", b"1\n")]);
         let child = fixture.commit_on(&[&parent], "child", &[("a.txt", b"1\n"), ("b.txt", b"x\n")]);
         fixture.amend(&parent, &[("a.txt", b"0\n")]);
@@ -40,18 +40,18 @@ mod jj_repo {
         [child, rebased, edited]
     }
 
-    type Started = crate::common::Started<EvologWindow>;
+    pub(crate) type Started = crate::common::Started<EvologWindow>;
 
     /// The evolog window on `change`, recording the codes it exits with, once its list has
     /// landed.
-    fn start(cx: &mut TestAppContext, fixture: &Fixture, change: &str) -> Started {
+    pub(crate) fn start(cx: &mut TestAppContext, fixture: &Fixture, change: &str) -> Started {
         let start = EvologStart {
             cwd: fixture.root().as_std_path().to_owned(),
             rev: Some(change.to_owned()),
             limit: None,
             listed: None,
             diff: DiffOptions::default(),
-            settings: WindowSettings::default(),
+            settings: crate::common::settings(),
             discovery: merge_session::repository::Discovery::new(ConfigEnv::default()),
             watch: false,
         };
