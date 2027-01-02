@@ -13,9 +13,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId,
-    InteractiveElement as _, IntoElement, KeyBinding, KeyContext, ParentElement as _, Render,
-    Window, actions,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, ElementId, InteractiveElement as _,
+    IntoElement, KeyBinding, KeyContext, ParentElement as _, Render, Window, actions,
 };
 use merge_core::text::Text;
 use merge_session::jj_native::{FileHistory, FileVersion};
@@ -303,11 +302,16 @@ impl HistoryWindow {
         if self.loading {
             return;
         }
-        self.loading = true;
         let (listed, discovery) = (listed.clone(), self.start.discovery.clone());
         let cwd = self.start.cwd.clone();
-        let loaded =
-            cx.background_spawn(async move { load(&file, &listed, against, &cwd, &discovery) });
+        let Some(loaded) = self
+            .close
+            .finish()
+            .read_repository(cx, move || load(&file, &listed, against, &cwd, &discovery))
+        else {
+            return;
+        };
+        self.loading = true;
         tool_window::receive(loaded, Self::arrived, cx);
         cx.notify();
     }

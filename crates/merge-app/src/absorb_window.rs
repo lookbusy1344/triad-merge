@@ -573,6 +573,7 @@ impl AbsorbWindow {
             at: listed.at.clone(),
             titles: pane_titles(&listed),
             settings: self.start.settings.clone(),
+            finish: self.host.finish().clone(),
         };
         let targets = listed_targets(&listed);
         self.host.commits.set_first(listed.destinations.len() + 1);

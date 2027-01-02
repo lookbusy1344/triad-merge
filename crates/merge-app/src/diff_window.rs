@@ -55,7 +55,7 @@ use merge_core::patch::{DEFAULT_CONTEXT, Scope, Titles};
 use merge_core::text::{Encoding, Text, share_fallback, windows_1252_offset};
 use merge_session::SessionError;
 use merge_session::diff_session::{DiffSaved, DiffSession, DiffSide, SaveReport};
-use merge_session::origin::carry;
+use merge_session::origin::{Found, carry};
 use merge_session::repository::{Handoff, WorkingCopy};
 use merge_syntax::language::Language;
 use merge_view::diff::{
@@ -288,23 +288,22 @@ impl DiffLookup {
         }
     }
 
-    /// Each side's annotation, and what the VCS records about the commit it shows.
-    fn annotate(&self, inputs: [&Text; 2]) -> Result<(Annotated, Described), VcsError> {
-        let found = match self {
+    /// The commit that each side shows, and the one that its lines take their origins from.
+    fn find(&self, inputs: [&Text; 2]) -> Result<Found, VcsError> {
+        match self {
             Self::Native { path, rev, repo } => {
                 let repo = repo.take();
-                merge_session::origin::find_diff(repo, path, rev.as_ref(), inputs)?
+                merge_session::origin::find_diff(repo, path, rev.as_ref(), inputs)
             }
             Self::Tool { paths, title, cwd, repo } => {
                 let repo = repo.take();
                 let paths = paths.each_ref().map(|path| cwd.join(path));
-                merge_session::origin::find_diff_tool(repo, &paths, title.as_deref(), cwd, inputs)?
+                merge_session::origin::find_diff_tool(repo, &paths, title.as_deref(), cwd, inputs)
             }
             Self::Versions { path, commits, repo } => {
-                merge_session::origin::find_versions(repo.take(), path, commits.clone(), inputs)?
+                merge_session::origin::find_versions(repo.take(), path, commits.clone(), inputs)
             }
-        };
-        Ok((found.annotate(&inputs), found.describe()))
+        }
     }
 }
 
@@ -922,7 +921,8 @@ impl DiffWindow {
         Self::load_marks(doc.marking(), window, cx);
         if let Some(lookup) = settings.origins.clone() {
             // Texts share their content, so the copies are O(1).
-            Self::load_origins(lookup, [left.text.clone(), right.text.clone()], window, cx);
+            let texts = [left.text.clone(), right.text.clone()];
+            Self::load_origins(lookup, texts, &finish, window, cx);
         }
         let palette = Palette::new(&settings.colours);
         let language = language_of([left, right], settings.title.as_deref());
@@ -1264,13 +1264,20 @@ impl DiffWindow {
     fn load_origins(
         lookup: DiffLookup,
         texts: [Text; 2],
+        finish: &Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let writing = finish.begin_write();
         cx.spawn_in(window, async move |this, cx| {
             let (texts, annotated) = cx
                 .background_spawn(async move {
-                    let annotated = lookup.annotate(texts.each_ref());
+                    let inputs = texts.each_ref();
+                    let found = lookup.find(inputs);
+                    // Only the open of the repository can write, so the end of the request does
+                    // not wait for the annotation.
+                    drop(writing);
+                    let annotated = found.map(|found| (found.annotate(&inputs), found.describe()));
                     (texts, annotated)
                 })
                 .await;

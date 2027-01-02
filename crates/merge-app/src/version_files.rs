@@ -9,9 +9,8 @@ use std::path::{Path, PathBuf};
 use camino::Utf8PathBuf;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, ParentElement as _, Render, SharedString, Styled as _,
-    Window, div,
+    AnyWindowHandle, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, ParentElement as _, Render, SharedString, Styled as _, Window, div,
 };
 use merge_core::diff::DiffOptions;
 use merge_core::document::MergeOptions;
@@ -369,9 +368,11 @@ fn open_file<T: FilesHost>(host: &mut T, file: usize, cx: &mut Context<T>) {
         }
     }
     let discovery = host.opens().discovery.clone();
-    let loaded = cx.background_spawn(async move {
+    let Some(loaded) = host.close().finish().read_repository(cx, move || {
         dir_window::load_interdiff(&listed, &root, &interdiff, &discovery)
-    });
+    }) else {
+        return;
+    };
     host.files_mut().loading = true;
     tool_window::receive(loaded, loaded_file::<T>, cx);
     cx.notify();
@@ -393,14 +394,16 @@ fn open_conflict<T: FilesHost>(
         .map(|origin| strings::stack_inherited(path.as_str(), &owner, origin).into());
     let (against, discovery) = (against.clone(), host.opens().discovery.clone());
     let divergent = host.divergent().cloned();
-    let loaded = cx.background_spawn(async move {
+    let Some(loaded) = host.close().finish().read_repository(cx, move || {
         let numbered = |label: &str| divergent.as_ref()?.numbered_label(label);
         let merged =
             merge_session::resolve::load_stored(&file, &against, options, &discovery, numbered)?;
         let origins = divergent.map(|change| copy_origins(&change, &merged, file, &discovery));
         let dir = tempfile::tempdir().map_err(LoadError::TemporaryFile)?;
         Ok::<_, LoadError>((merged, origins, dir))
-    });
+    }) else {
+        return;
+    };
     host.files_mut().loading = true;
     tool_window::receive(
         loaded,
@@ -502,7 +505,7 @@ fn open_merged<T: FilesHost>(
     cx: &mut Context<T>,
 ) {
     let discovery = host.opens().discovery.clone();
-    let loaded = cx.background_spawn(async move {
+    let Some(loaded) = host.close().finish().read_repository(cx, move || {
         let dir = tempfile::tempdir().map_err(LoadError::TemporaryFile)?;
         let result = dir.path().join(RESULT);
         let (diff, before) = dir_window::load_draft(&file, &root, &interdiff, &result, &discovery)?;
@@ -511,7 +514,9 @@ fn open_merged<T: FilesHost>(
         let before = Some(before);
         let editing = Editing { owner, path, marker_length, dir, before, diff: None };
         Ok::<_, LoadError>((diff, editing))
-    });
+    }) else {
+        return;
+    };
     host.files_mut().loading = true;
     tool_window::receive(loaded, loaded_merged::<T>, cx);
     cx.notify();

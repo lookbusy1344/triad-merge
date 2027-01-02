@@ -13,8 +13,8 @@ use crate::scale::at_base;
 use gpui_kit::Rems;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, ClickEvent, Context, ElementId, IntoElement,
-    ParentElement as _, Render, Window,
+    AnyWindowHandle, App, ClickEvent, Context, ElementId, IntoElement, ParentElement as _, Render,
+    Window,
 };
 use merge_core::diff::DiffOptions;
 use merge_core::text::Text;
@@ -573,24 +573,27 @@ impl DirWindow {
             return;
         }
         let discovery = self.start.discovery.clone();
+        let finish = self.close.finish().clone();
         let loaded = match (self.source_owned(), self.compared.clone()) {
             (Source::Dirs { left, right, readonly }, _) => {
                 let cwd = self.start.cwd.clone();
-                cx.background_spawn(async move {
+                finish.read_repository(cx, move || {
                     load_file(&listed, [left, right], readonly, cwd, &discovery)
                 })
             }
             (source, Some(Compared::Changes(against))) => {
                 let read_only = matches!(source, Source::Changes { read_only: true, .. });
-                cx.background_spawn(async move {
+                finish.read_repository(cx, move || {
                     load_changed(&listed, &against, read_only, &discovery)
                 })
             }
-            (_, Some(Compared::Interdiff { root, interdiff })) => cx.background_spawn(async move {
-                load_interdiff(&listed, &root, &interdiff, &discovery)
-            }),
+            (_, Some(Compared::Interdiff { root, interdiff })) => finish
+                .read_repository(cx, move || {
+                    load_interdiff(&listed, &root, &interdiff, &discovery)
+                }),
             (Source::Changes { .. } | Source::Interdiff { .. }, None) => return,
         };
+        let Some(loaded) = loaded else { return };
         self.loading = true;
         tool_window::receive(loaded, Self::arrived_file, cx);
         cx.notify();

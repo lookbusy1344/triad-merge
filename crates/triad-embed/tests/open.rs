@@ -1456,6 +1456,100 @@ mod jj_repo {
         assert_eq!(states, [[before, after]]);
     }
 
+    /// More steps of the executor than the lookup of the line origins takes.
+    const STEPS_OF_A_LOOKUP: usize = 5;
+
+    type OnEnd = Box<dyn FnOnce(End, &mut App)>;
+
+    /// Remove the window of `open` after each step of the lookup of its line origins, which
+    /// merges the concurrent operations of the repository.
+    fn remove_during_the_lookup(
+        cx: &mut TestAppContext,
+        open: impl Fn(&Fixture, [&Committed; 2], OnEnd, &mut App) -> gpui_kit::Task<Opened>,
+    ) {
+        host(cx);
+        for steps in 0..STEPS_OF_A_LOOKUP {
+            let fixture = Fixture::new();
+            let first = fixture.commit("first", &[("a.txt", b"a\n")]);
+            let second = fixture.commit("second", &[("a.txt", b"b\n")]);
+            fixture.diverge_over(&first);
+            let heads = {
+                let path = fixture.root().to_owned();
+                move || op_heads_at(&path)
+            };
+            let before = heads();
+            let at_end = Rc::new(RefCell::new(None));
+            let (record, read) = (Rc::clone(&at_end), heads.clone());
+            let on_end = Box::new(move |_, _: &mut App| *record.borrow_mut() = Some(read()));
+            let opening = cx.update(|cx| open(&fixture, [&first, &second], on_end, cx));
+            while cx.windows().is_empty() {
+                assert!(cx.executor().tick(), "the window opens");
+            }
+            let shown = *cx.windows().first().expect("the window is open");
+            for _ in 0..steps {
+                cx.executor().tick();
+            }
+            shown.update(cx, |_, window, _| window.remove_window()).expect("the window is open");
+            cx.run_until_parked();
+            drop(opening);
+            let last = heads();
+            assert_ne!(before, last, "the lookup merges the operations");
+            assert_eq!(at_end.take(), Some(last), "after {steps} steps");
+        }
+    }
+
+    #[gpui_kit::test(iterations = 8)]
+    fn a_diff_removed_during_its_lookup_ends_after_the_operation(cx: &mut TestAppContext) {
+        remove_during_the_lookup(cx, |fixture, commits, on_end, cx| {
+            let commits = commits.map(|commit| Some(commit.commit.clone()));
+            let revisions = Revisions { root: root(fixture).to_owned(), commits };
+            let diff = FileDiff {
+                path: "a.txt".to_owned(),
+                titles: ["Parent".to_owned(), "Commit".to_owned()],
+                bytes: [Some(b"a\n".to_vec()), Some(b"b\n".to_vec())],
+            };
+            triad_embed::open_diff(diff, revisions, on_end, cx)
+        });
+    }
+
+    #[gpui_kit::test(iterations = 8)]
+    fn a_merge_removed_during_its_lookup_ends_after_the_operation(cx: &mut TestAppContext) {
+        remove_during_the_lookup(cx, |fixture, _, on_end, cx| {
+            for (name, bytes) in [("base", "a\n"), ("left", "b\n"), ("right", "c\n")] {
+                fixture.write(name, bytes.as_bytes());
+            }
+            triad_embed::open(merge(root(fixture)), on_end, cx)
+        });
+    }
+
+    /// The load of a file from a list opens the repository, which merges the operations.
+    #[gpui_kit::test]
+    fn a_list_removed_during_the_load_of_a_file_ends_after_the_operation(cx: &mut TestAppContext) {
+        host(cx);
+        for view in VIEWS {
+            for steps in 0.. {
+                let fixture = Rc::new(Fixture::new());
+                let first = fixture.commit("first", &[("a.txt", b"a\n")]);
+                fixture.check_out_to_disk();
+                fixture.write("a.txt", b"b\n");
+                let request = Request::changes(root(&fixture), None);
+                let (other, path) = (Rc::clone(&fixture), fixture.root().to_owned());
+                let edit = move |_: &mut TestAppContext, _| other.diverge_over(&first);
+                let open_file = |window: &mut Window, cx: &mut App| {
+                    window.click(merge_app::dir_window::file_id(0), cx);
+                };
+                let (_, [in_callback, last], loading) =
+                    remove_during_save(cx, view, request, edit, open_file, steps, move || {
+                        op_heads_at(&path)
+                    });
+                assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+                if !loading {
+                    break;
+                }
+            }
+        }
+    }
+
     const CONFLICTED: &str = "a.txt";
 
     /// A commit of `fixture` that merges `left` and `right`, which conflict in `a.txt`.

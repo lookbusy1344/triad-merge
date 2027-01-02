@@ -254,6 +254,8 @@ pub(crate) struct Source {
     /// The left pane's title and the right's.
     pub titles: [String; 2],
     pub settings: WindowSettings,
+    /// The end of the window, which waits for a load: an open of the repository can write.
+    pub finish: Finish,
 }
 
 /// The number of the first target.
@@ -664,10 +666,17 @@ impl RouteView {
         let path = self.changes[self.files[file].start].path.clone();
         let (cwd, discovery) = (self.source.cwd.clone(), self.source.discovery.clone());
         let (titles, base) = (self.source.titles.clone(), self.source.settings.clone());
+        if self.source.finish.is_over() {
+            return;
+        }
+        let writing = self.source.finish.begin_write();
         let loaded = cx.background_spawn(async move {
             let mut repo = discovery.find([cwd.as_path()]);
-            let loaded = merge_session::native::load_absorbed(&mut repo, &at, &path)?;
-            Ok(compare(loaded, &path, titles, base))
+            let loaded = merge_session::native::load_absorbed(&mut repo, &at, &path);
+            // Only the open of the repository can write, so the end of the request does not wait
+            // for the comparison.
+            drop(writing);
+            Ok(compare(loaded?, &path, titles, base))
         });
         let landing = cx.spawn_in(window, async move |this, cx| {
             let loaded = loaded.await;

@@ -15,7 +15,7 @@ use crate::error_text::describe;
 use crate::notice::Lasting;
 use crate::origin_column::is_outside_repository;
 use crate::origin_column::{Annotated, Described, OriginCell, RevisionChip, RowOrigin, Stem};
-use crate::{ToggleOriginColumn, ignore_closed_view, strings};
+use crate::{Finish, ToggleOriginColumn, ignore_closed_view, strings};
 
 use super::{MergeWindow, OriginLookup};
 
@@ -25,16 +25,22 @@ impl MergeWindow {
     pub(super) fn load_origins(
         lookup: OriginLookup,
         doc: &MergeDocument,
+        finish: &Finish,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Texts share their content, so the copy is O(1).
         let inputs = doc.inputs().clone();
         let labels = doc.labels().clone();
+        let writing = finish.begin_write();
         cx.spawn_in(window, async move |this, cx| {
             let annotations = cx
                 .background_spawn(async move {
-                    let found = lookup.find(&inputs, &labels)?;
+                    let found = lookup.find(&inputs, &labels);
+                    // Only the open of the repository can write, so the end of the request does
+                    // not wait for the annotation.
+                    drop(writing);
+                    let found = found?;
                     let texts: Vec<&Text> = origin::merge_inputs(&inputs).map(|(_, t)| t).collect();
                     Ok::<_, VcsError>((found.annotate(&texts), found.describe()))
                 })

@@ -489,6 +489,7 @@ impl SplitWindow {
             at: listed.source_id.clone(),
             titles: pane_titles(&listed),
             settings: self.start.settings.clone(),
+            finish: self.host.finish().clone(),
         };
         let commits = &self.host.commits;
         let targets =

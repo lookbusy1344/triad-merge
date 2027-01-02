@@ -1147,7 +1147,7 @@ impl MergeWindow {
         let cards = Cards::new(finish.clone(), result.read(cx).focus_handle(cx), cx);
         let subscriptions = Self::subscribe(&result, go_to_line.input(), &input_focus, window, cx);
         if let Some(lookup) = settings.origins.clone() {
-            Self::load_origins(lookup, &doc, window, cx);
+            Self::load_origins(lookup, &doc, &finish, window, cx);
         }
         let column_measure = Self::measure_columns(
             &doc,
