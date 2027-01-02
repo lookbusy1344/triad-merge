@@ -110,6 +110,7 @@ let opening = triad_embed::open_diff(diff, revisions, |end, cx| show_problems(en
 - The path is the title of the window, and names the language of the syntax colours. It is from the root of the repository.
 - The heading of a side has its title, then the change ID or the commit ID on a chip. A side without a commit has only its title.
 - `Request::diff_file(…).headings(…)` gives the same headings to the window on a file on disk.
+- A patch that the user copies names the file, not the headings. For a side without the file, it has `/dev/null`.
 - To show the line origins, triad reads the repository. If this read merges concurrent operations, it takes a turn in `Options::write_queue`.
 - No side takes an edit.
 - If each version that exists is an image, the image window opens.

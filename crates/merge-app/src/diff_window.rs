@@ -324,6 +324,9 @@ pub struct DiffSettings {
     pub title: Option<String>,
     /// The heading of the right side, in place of the path of its file.
     pub right_heading: Option<String>,
+    /// The names of the sides in a patch, left then right, where the name in the heading is
+    /// not the name of the file.
+    pub patch_names: [Option<String>; 2],
     pub options: DiffOptions,
     /// Watch both files for changes on disk (spec §6.1). Tests call
     /// [`DiffWindow::disk_changed`] instead.
@@ -388,6 +391,7 @@ impl Default for DiffSettings {
         Self {
             title: None,
             right_heading: None,
+            patch_names: [None, None],
             options: DiffOptions::default(),
             watch: false,
             typography: Typography::default(),
@@ -585,6 +589,8 @@ pub struct DiffWindow {
     session: DiffSession,
     palette: Palette,
     panes: [Pane; 2],
+    /// [`DiffSettings::patch_names`].
+    patch_names: [Option<String>; 2],
     comparison: String,
     repo: Option<RepoKind>,
     /// The most bytes a side read from disk may hold.
@@ -975,6 +981,7 @@ impl DiffWindow {
             limit: settings.limit,
             session: DiffSession::new(doc, sides, settings.working_copy.clone()),
             panes,
+            patch_names: settings.patch_names.clone(),
             comparison,
             recompute: None,
             saving: None,
@@ -1956,9 +1963,10 @@ impl DiffWindow {
         }
     }
 
-    /// Write `target`'s patch to the clipboard, built off the UI thread, its headers the panes'
-    /// titles without the modified marker. A patch with no change leaves the clipboard alone,
-    /// as does a difference copy from a caret outside any difference.
+    /// Write `target`'s patch to the clipboard, built off the UI thread, its headers the names
+    /// of [`DiffSettings::patch_names`], else the panes' titles without the modified marker. A
+    /// patch with no change leaves the clipboard alone, as does a difference copy from a caret
+    /// outside any difference.
     fn copy_patch(
         &mut self,
         target: PatchTarget,
@@ -1973,7 +1981,10 @@ impl DiffWindow {
         let Some(patching) = self.session.document().patching(scope) else {
             return;
         };
-        let [left, right] = SIDES.map(|side| self.pane(side).origin.name().into_owned());
+        let [left, right] = SIDES.map(|side| {
+            let name = self.patch_names[index(side)].as_deref();
+            name.map_or_else(|| self.pane(side).origin.name(), Cow::Borrowed).into_owned()
+        });
         cx.spawn_in(window, async move |_, cx| {
             let patch = cx
                 .background_spawn(async move {

@@ -856,6 +856,32 @@ fn a_diff_of_two_versions_has_the_headings_of_the_host_and_takes_no_edit(cx: &mu
     assert_eq!(ends.windows(), [0]);
 }
 
+/// Copy the whole diff that `window` shows, and give the text of the clipboard.
+fn copied_patch(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    window
+        .update(cx, |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_action(Box::new(merge_app::CopyAsPatch), cx);
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    cx.read_from_clipboard().and_then(|item| item.text()).expect("the clipboard holds text")
+}
+
+/// The headings are `Parent` and `Commit`, which name no file.
+#[gpui_kit::test]
+fn a_patch_of_two_versions_names_the_file(cx: &mut TestAppContext) {
+    host(cx);
+    for (bytes, patch) in [
+        ([Some(&b"a\n"[..]), Some(&b"b\n"[..])], "--- a.txt\n+++ a.txt\n@@ -1 +1 @@\n-a\n+b\n"),
+        ([None, Some(b"b\n")], "--- /dev/null\n+++ a.txt\n@@ -0,0 +1 @@\n+b\n"),
+        ([Some(b"a\n"), None], "--- a.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n"),
+    ] {
+        let (opened, _) = open_versions(cx, bytes);
+        assert_eq!(copied_patch(cx, window(opened)), patch);
+    }
+}
+
 #[gpui_kit::test]
 fn a_version_without_the_file_tells_it_in_its_heading(cx: &mut TestAppContext) {
     host(cx);
@@ -1088,6 +1114,27 @@ mod jj_repo {
         std::fs::write(root(&fixture).join("new.txt"), "n\n").expect("the file writes");
         let shown = window(open(cx, named("new.txt")).0);
         assert_eq!(headings(cx, shown)[0].0, "new.txt (no file)");
+    }
+
+    #[gpui_kit::test]
+    fn a_patch_of_a_file_on_disk_names_the_file_on_both_sides(cx: &mut TestAppContext) {
+        host(cx);
+        let fixture = one_commit();
+        fixture.write("a.txt", b"b\n");
+        fixture.write("new.txt", b"n\n");
+        let patch = |cx: &mut TestAppContext, path: &str| {
+            let request = Request::diff_file(root(&fixture), path, None)
+                .headings(["Parent".to_owned(), "Commit".to_owned()]);
+            let shown = window(open(cx, request).0);
+            copied_patch(cx, shown)
+        };
+        let [edited, new] = ["a.txt", "new.txt"].map(|name| root(&fixture).join(name));
+        let (edited, new) = (edited.display(), new.display());
+        assert_eq!(
+            patch(cx, "a.txt"),
+            format!("--- {edited}\n+++ {edited}\n@@ -1 +1 @@\n-a\n+b\n")
+        );
+        assert_eq!(patch(cx, "new.txt"), format!("--- /dev/null\n+++ {new}\n@@ -0,0 +1 @@\n+n\n"));
     }
 
     fn root(fixture: &Fixture) -> &Path {

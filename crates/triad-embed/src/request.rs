@@ -171,7 +171,8 @@ impl Request {
     }
 
     /// The names of the two sides in the headings, left then right, in place of the revision and
-    /// the path on disk. For [`Self::diff_file`]. It has no effect on the other requests.
+    /// the path on disk. A copied patch names the file on the two sides. For
+    /// [`Self::diff_file`]. It has no effect on the other requests.
     #[must_use]
     pub fn headings(self, headings: [String; 2]) -> Self {
         Self { headings: Some(headings), ..self }

@@ -769,12 +769,16 @@ fn load_native_diff(
     let (heading, right_heading) = headings.map(|[left, right]| (left, right)).unzip();
     let exists = native.left_at.exists;
     let (mut left, right) = native_sides(native, base.limit, read_only)?;
+    let mut patch_names = [None, None];
     if let Some(heading) = heading {
+        // The heading of a host is no name of a file. The right side keeps its path.
+        patch_names = [Some(patch_name(&right.origin.name(), exists)), None];
         let title = if exists { heading } else { strings::no_file(&heading) };
         left = DiffFile::revision(left.text, title);
     }
     let settings = DiffSettings {
         right_heading,
+        patch_names,
         merge,
         ..diff_settings(title, diff, base, Some(origins), kind)
     };
@@ -898,6 +902,7 @@ pub(crate) fn diff_settings(
         working_copy: origins.as_ref().and_then(DiffLookup::working_copy),
         title,
         right_heading: None,
+        patch_names: [None, None],
         options,
         watch: base.watch_output.is_on(),
         typography: base.typography,
@@ -999,6 +1004,7 @@ fn load_versions(
     let side = |title, bytes: Option<Vec<u8>>| {
         bytes.map(Text::decode).transpose().map(|text| revision_side(title, text))
     };
+    let patch_names = [&left, &right].map(|side| Some(patch_name(&path, side.is_some())));
     let (left, right) = (side(left_title, left)?, side(right_title, right)?);
     let repo = discovery.with_limit(base.limit).find([root.as_path()]);
     let kind = repo.kind();
@@ -1010,9 +1016,18 @@ fn load_versions(
     let options = base.diff_options.clone();
     let settings = DiffSettings {
         watch: false,
+        patch_names,
         ..diff_settings(Some(path), options, base, Some(origins), kind)
     };
     Ok(diff_window_of(left, right, settings, errors))
+}
+
+/// The name of a side without a file in a patch, as git writes it.
+const NO_FILE_IN_PATCH: &str = "/dev/null";
+
+/// The name in a patch of the side that has the file `path`, if it `exists` there.
+fn patch_name(path: &str, exists: bool) -> String {
+    if exists { path } else { NO_FILE_IN_PATCH }.to_owned()
 }
 
 /// The side of a file at the revision `title`. Without a text, the file does not exist there.
