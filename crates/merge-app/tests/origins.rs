@@ -1379,6 +1379,16 @@ mod jj_repo {
         assert_near(line.center().x, id.center().x, "the line");
     }
 
+    /// `docs/STYLE.md` § Pane headings.
+    #[gpui_kit::test]
+    fn the_heading_of_the_left_pane_is_12_px_in_from_the_window(cx: &mut TestAppContext) {
+        let title =
+            |two: &vcs_jj::testing::Committed| format!("{} \"two\"", &two.change_id[..JJ_SHORT_ID]);
+        let (d, _fixture, _) = open_jj_native(cx, title, IdKind::Change);
+        let heading = bounds_of(cx, d.window, &merge_app::window::title_box_id(0));
+        assert_eq!(heading.left(), px(12.));
+    }
+
     #[gpui_kit::test]
     fn a_jj_diff_marks_the_heading_of_the_working_copy(cx: &mut TestAppContext) {
         for kind in [IdKind::Change, IdKind::Commit] {

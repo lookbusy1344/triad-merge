@@ -187,6 +187,8 @@ pub(crate) const CHIP_TEXT_SCALE: f32 = 0.75;
 const CHIP_ALPHA: f32 = 0.18;
 const CHIP_RADIUS: Rems = at_base(3.);
 const HEADING_PADDING: Rems = at_base(3.);
+/// The space at the sides of a pane heading, as in the header of a list (STYLE.md § Pane headings).
+pub(crate) const HEADING_SIDE: Rems = crate::tool_window::SIDE;
 /// The least height of a pane heading: an 18 px button, `HEADING_PADDING` above and below it, and
 /// `ACCENT_HEIGHT` (STYLE.md § Pane headings).
 pub(crate) const HEADING_HEIGHT: Rems = at_base(26.);
@@ -3978,7 +3980,7 @@ pub(crate) fn pane_heading(
         .child(
             h_flex()
                 .flex_grow(1.)
-                .px_2()
+                .px(HEADING_SIDE)
                 .py(HEADING_PADDING)
                 .text_size(text_size * HEADING_TEXT_SCALE)
                 .font_weight(FontWeight::SEMIBOLD)

@@ -127,6 +127,7 @@ Each pane of the merge, diff, split and absorb windows has the heading `window::
 
 - It is 26 px tall (`HEADING_HEIGHT`), with room for an 18 px button. It is taller when the text size makes its line taller.
 - The chip of the role, and the number on a collapsed pane, have a fill of the tone at 18 %. The text has the hue of the tone. Where the tone is less than 4.5:1 on that fill, the text takes the nearest lightness that gives 4.5:1 (`contrast::readable`). This also applies to a colour that a user sets.
+- Its text and its buttons are 12 px in from the sides, so the text aligns with that of a list header.
 - A 2 px bar in the tone of the pane is at its foot. The bar and the shade go across the window without a break.
 - The column between the two panes of a diff is 28 px wide, for the copy buttons. When neither pane takes a copy, as in split and absorb, it is only a 1 px `border`.
 
@@ -222,7 +223,7 @@ The directory, stack, history, evolog, absorb, split and converge windows use `t
 `image_window`, after the image viewer of Zed (`crates/image_viewer`). It is a tool window frame with no summary and no buttons. The title is the path.
 
 - **Panes.** Two panes of the same width fill the space under the title bar, with a 1 px `border` between them.
-- **Headings.** Each pane has a heading (§ Pane headings) with muted 12 px text, 8 px in from the sides. A path is cut at its start. The details of the image (`PNG · 640 × 480 · 12345 bytes`) are at the right of the heading. Zed shows them in its status bar.
+- **Headings.** Each pane has a heading (§ Pane headings) with muted 12 px text. A path is cut at its start. The details of the image (`PNG · 640 × 480 · 12345 bytes`) are at the right of the heading. Zed shows them in its status bar.
 - **Image.** It is centred in the pane, 12 px in from each side. It shows at its own size in pixels, or smaller to fit, with its shape kept. A 1 px `border` goes round it. A checkerboard of 16 px squares in `secondary` is under it, which shows the transparent pixels. Zed uses 32 px squares, because it zooms an image to fit and this window does not enlarge one.
 - **No image.** In place of the image, `No file` is muted text. An image that does not read, or is too large, shows its reason as alert text in `danger` (§ Errors).
 

@@ -25,7 +25,7 @@ use merge_session::image::{self, ImageFormat};
 use crate::decorations::Fit;
 use crate::pick_list;
 use crate::tool_window::{self, SIDE};
-use crate::window::{HEADING_HEIGHT, Opening};
+use crate::window::{HEADING_HEIGHT, HEADING_SIDE, Opening};
 use crate::{ExitCode, Finish, strings};
 use merge_core::merge3::{LEFT, RIGHT};
 
@@ -342,7 +342,7 @@ impl ImageWindow {
             .role(Role::Heading)
             .aria_label(pane.title.clone())
             .gap(HEADING_GAP)
-            .px_2()
+            .px(HEADING_SIDE)
             .h(HEADING_HEIGHT)
             .border_b_1()
             .border_color(theme.border)
