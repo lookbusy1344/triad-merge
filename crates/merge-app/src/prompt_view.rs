@@ -31,8 +31,9 @@ const LINE_HEIGHT: Rems = at_base(16.);
 const SCRIM_ALPHA: f32 = 0.2;
 
 /// Use these prompts in place of GPUI's fallback, on the platform that needs them. Headless
-/// tests answer the test platform's prompts, so `run` calls this and `init` does not.
-pub(crate) fn install(cx: &mut App) {
+/// tests answer the test platform's prompts, so `run` calls this and `init` does not. A host of
+/// the windows calls it in the same place.
+pub fn install(cx: &mut App) {
     if cfg!(target_os = "linux") {
         cx.set_prompt_builder(build);
     }

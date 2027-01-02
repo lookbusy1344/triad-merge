@@ -34,6 +34,9 @@ pub use merge_app::AppAssets as Assets;
 pub use merge_app::Identity;
 /// The key context of the panes of a diff, for the keys that the host binds there.
 pub use merge_app::diff_window::PANE_CONTEXT as DIFF_PANE_CONTEXT;
+/// The prompts of triad in place of the fallback of GPUI on Linux, which ignores the theme and
+/// the keyboard. Other systems keep their own prompts.
+pub use merge_app::install_prompts;
 /// A length that follows the base size, which is the `font-size` setting. [`init`] gives the base
 /// to the theme of `gpui-component`, so it sets the size of each window of the process.
 pub use merge_app::scale::{at_base, factor, factor_in, pixels, small_field, window_size};
@@ -58,6 +61,8 @@ pub use merge_app::{
 /// The text buttons of the triad windows: one that finishes or writes, and one for all other
 /// actions.
 pub use merge_app::{default_action as default_button, outlined as button};
+/// A segmented control for a choice of one value from a few, and its buttons.
+pub use merge_app::{word_segment as segment, word_segments as segments};
 use merge_cli::{CliError, Settled};
 pub use merge_config::settings::UiLanguage;
 use merge_config::settings::{self, Loaded, Problem, Settings, SettingsError};

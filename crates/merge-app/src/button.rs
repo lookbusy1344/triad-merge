@@ -6,7 +6,9 @@
 use crate::scale::at_base;
 use gpui_kit::Rems;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::button::{
+    Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
+};
 use gpui_kit::component::{ActiveTheme as _, Colorize as _, Icon, Sizable as _};
 use gpui_kit::{
     App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -60,42 +62,100 @@ const SHARED_EDGE: Pixels = px(1.);
 /// The tick of the selected segment, and the room for it in the others.
 const TICK: Rems = at_base(10.);
 
-/// One button of [`segments`], after Zed's `ToggleButtonGroup`
-/// (`crates/ui/src/components/button/toggle_button.rs`): a copy of a commit by its number, on
-/// the colours of a commit's chip with a tick while it is selected.
+/// The space between the tick and the label.
+const TICK_GAP: Rems = at_base(4.);
+
+/// One button of [`segments`] for a copy of a commit by its number, on the colours of a commit's
+/// chip while it is selected. The label has room for the tick at its left at all times.
 pub(crate) fn segment(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     selected: bool,
     cx: &App,
 ) -> Button {
+    let chosen = id_chip::commit_colours(cx);
+    let label = div()
+        .pr_1()
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(id_chip::TEXT_SIZE)
+        .child(div().flex_none().size(TICK).children(selected.then(|| tick(chosen.1))))
+        .child(label.into());
+    segment_of(id, label, selected, chosen, cx)
+}
+
+/// The label of a [`word_segment`], as that of a text button.
+const WORD_SIZE: Rems = at_base(12.);
+/// The space at each side of a selected word segment, inside the 4 px of the button. With it, the
+/// sides are the 8 px of a toggle of Zed.
+const WORD_SIDE: Rems = at_base(4.);
+/// The same space while no tick shows. The room of the tick and its gap goes to the two sides, so
+/// the label is in the middle and the width stays.
+const PLAIN_WORD_SIDE: Rems = at_base(11.);
+/// How much of the blue of a selected row is over the background of a selected [`word_segment`].
+/// Zed tints a selected toggle with its accent.
+const WORD_TINT: f32 = 0.25;
+
+/// One button of [`word_segments`], on a tint of the blue of a selected row while it is selected.
+#[must_use]
+pub fn word_segment(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> Button {
+    let label = label.into();
     let theme = cx.theme();
-    let (fill, text) = if selected {
-        id_chip::commit_colours(cx)
-    } else {
-        (theme.background, theme.muted_foreground)
-    };
+    let tint = theme.background.blend(theme.list_active_border.opacity(WORD_TINT));
+    let words = div()
+        .px(if selected { WORD_SIDE } else { PLAIN_WORD_SIDE })
+        .text_size(WORD_SIZE)
+        .children(selected.then(|| tick(theme.foreground)))
+        .child(label.clone());
+    segment_of(id, words, selected, (tint, theme.foreground), cx).accessibility_label(label)
+}
+
+fn tick(colour: Hsla) -> Icon {
+    Icon::new(IconName::Check).size(TICK).text_color(colour)
+}
+
+/// A button of a segmented control, after Zed's `ToggleButtonGroup`
+/// (`crates/ui/src/components/button/toggle_button.rs`), with the fill and text colours of
+/// `chosen` while it is selected.
+fn segment_of(
+    id: impl Into<ElementId>,
+    content: Div,
+    selected: bool,
+    chosen: (Hsla, Hsla),
+    cx: &App,
+) -> Button {
+    let theme = cx.theme();
+    let (fill, text) = if selected { chosen } else { (theme.background, theme.muted_foreground) };
     let variant = ButtonCustomVariant::new(cx)
         .color(fill)
         .foreground(text)
         .hover(if selected { fill } else { theme.secondary })
         .active(if selected { fill } else { theme.secondary_active });
-    let tick = div()
-        .flex_none()
-        .size(TICK)
-        .children(selected.then(|| Icon::new(IconName::Check).size(TICK).text_color(text)));
-    let label = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .pr_1()
-        .font_family(theme.mono_font_family.clone())
-        .text_size(id_chip::TEXT_SIZE)
-        .text_color(text)
-        .child(tick)
-        .child(label.into());
+    let content = content.flex().items_center().gap(TICK_GAP).text_color(text);
     // A custom variant draws its resting fill at a fifth of its colour; `bg` sets it whole.
-    sized(id).custom(variant).bg(fill).border_color(theme.border).toggled(selected).child(label)
+    sized(id).custom(variant).bg(fill).border_color(theme.border).toggled(selected).child(content)
+}
+
+/// A segmented control of [`word_segment`]s. Only its two ends have round corners.
+pub fn word_segments(words: impl IntoIterator<Item = Button>, cx: &App) -> Div {
+    segments(joined(words, cx.theme().radius))
+}
+
+/// `words` with round corners only at the left of the first one and at the right of the last one.
+fn joined(words: impl IntoIterator<Item = Button>, radius: Pixels) -> Vec<Button> {
+    let mut words: Vec<_> =
+        words.into_iter().map(|word| word.rounded(ButtonRounded::None)).collect();
+    if let Some(first) = words.first_mut() {
+        *first.style() = std::mem::take(first.style()).rounded_l(radius);
+    }
+    if let Some(last) = words.last_mut() {
+        *last.style() = std::mem::take(last.style()).rounded_r(radius);
+    }
+    words
 }
 
 /// A segmented control of `segments`, each from [`segment`]. A long one wraps.
@@ -205,6 +265,32 @@ mod tests {
             };
             check_edge("outlined", outlined("o", "O", cx));
             check_edge("default", default_action("d", "D", cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn only_the_ends_of_a_control_of_words_are_round(cx: &mut TestAppContext) {
+        in_mode(cx, ThemeMode::Light, |cx| {
+            let round = Some(AbsoluteLength::from(px(4.)));
+            let corners = |labels: &[&'static str]| -> Vec<_> {
+                let words = labels.iter().map(|label| word_segment(*label, *label, false, cx));
+                joined(words, px(4.))
+                    .iter_mut()
+                    .map(|word| {
+                        let corners = word.style().corner_radii.clone();
+                        (
+                            corners.top_left,
+                            corners.bottom_left,
+                            corners.top_right,
+                            corners.bottom_right,
+                        )
+                    })
+                    .collect()
+            };
+            let ends =
+                [(round, round, None, None), (None, None, None, None), (None, None, round, round)];
+            assert_eq!(corners(&["a", "b", "c"]), ends);
+            assert_eq!(corners(&["a"]), [(round, round, round, round)]);
         });
     }
 

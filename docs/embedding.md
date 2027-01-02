@@ -34,6 +34,8 @@ If the host uses `jj-lib` or `gix`, use the versions that triad pins. If not, th
 
 The menus, the theme, the keys and the prompts of the host stay. The windows of triad have a toolbar and their keys, and no menu bar. They use the theme of the host, and the `theme` setting of triad has no effect.
 
+On Linux, the fallback prompt of GPUI ignores the theme and the keyboard. Call `triad_embed::install_prompts` to use the prompts of triad there. It has no effect on other systems. Headless tests answer the prompts of the test platform, so do not call it in a test.
+
 The windows read the config file of the user. `Options::settings_file` names a different file, or none.
 
 The windows keep their recovery journals in the directory that the `triad-merge` command uses. `Options::journal_dir` names a different directory. With none, the windows keep no journal, and a crash loses the unsaved work. In its tests, a host must name a temporary directory or none. The journals of the tests then stay out of the directory of the user.

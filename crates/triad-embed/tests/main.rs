@@ -5,4 +5,5 @@
 mod diff;
 mod id_chip;
 mod open;
+mod segments;
 mod toolbar;

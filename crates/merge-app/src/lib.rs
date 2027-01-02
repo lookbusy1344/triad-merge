@@ -88,7 +88,7 @@ use gpui_kit::{
 };
 
 pub use assets::AppAssets;
-pub use button::{default_action, outlined};
+pub use button::{default_action, outlined, word_segment, word_segments};
 pub use closing::request_close;
 pub use form::{
     ComparedDiff, FileVersions, FormError, RevisionDiff, diff_view, open_form, open_versions,
@@ -98,6 +98,7 @@ pub use menu_bar::{Identity, TITLE_BAR_HEIGHT, titlebar_options, window_top};
 use merge_config::keybind::{KeyAction, KeyBindings};
 pub use merge_session::ExitCode;
 use merge_view::local_time::LocalOffset;
+pub use prompt_view::install as install_prompts;
 pub use run::run;
 pub use settings_file::{OpenError as EditorError, open_in_editor};
 pub use strings::shown_path;
