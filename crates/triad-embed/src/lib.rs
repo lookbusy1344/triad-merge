@@ -132,8 +132,10 @@ struct Host {
 impl Global for Host {}
 
 /// Prepare the host for the windows of triad. Call it one time, after `gpui_kit::init`. The
-/// menus, the theme and the keys of the host stay. The language and the time offset stay fixed
-/// for the process, and the text of the `gpui-component` controls takes the language too.
+/// menus, the keys and the colours of the theme of the host stay. The `font-size` setting, or its
+/// default, sets the text sizes and the corners of the theme in the two modes. The language and
+/// the time offset stay fixed for the process, and the text of the `gpui-component` controls
+/// takes the language too.
 pub fn init(options: Options, cx: &mut App) {
     let Options {
         settings_file,

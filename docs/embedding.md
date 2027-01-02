@@ -31,8 +31,9 @@ If the host uses `jj-lib` or `gix`, use the versions that triad pins. If not, th
 
 - The language and the time offset of the windows. They stay fixed until the process ends. The text of the `gpui-component` controls takes the language too.
 - The highlight queries of the languages that triad knows. All editors of `gpui-component` share them.
+- The text sizes and the corners in the theme of `gpui-component`, in the two modes. They follow the `font-size` setting, or its default without a settings file (§ Follow the base size).
 
-The menus, the theme, the keys and the prompts of the host stay. The windows of triad have a toolbar and their keys, and no menu bar. They use the theme of the host, and the `theme` setting of triad has no effect.
+The menus, the keys, the prompts and the colours of the theme of the host stay. The windows of triad have a toolbar and their keys, and no menu bar. They use the theme of the host, and the `theme` setting of triad has no effect.
 
 On Linux, the fallback prompt of GPUI ignores the theme and the keyboard. Call `triad_embed::install_prompts` to use the prompts of triad there. It has no effect on other systems. Headless tests answer the prompts of the test platform, so do not call it in a test.
 
