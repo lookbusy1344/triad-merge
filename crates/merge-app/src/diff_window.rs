@@ -757,7 +757,12 @@ pub(crate) fn open_compared(
     finish: Finish,
     cx: &mut App,
 ) -> Opening<DiffWindow> {
-    crate::apply_theme(settings.theme, &settings.colours, settings.typography.size, cx);
+    let text = settings.typography.size;
+    if let Err(over) =
+        crate::window::apply_look(settings.theme, &settings.colours, text, &finish, cx)
+    {
+        return Task::ready(Err(over));
+    }
     let options = WindowOptions {
         window_bounds: Some(crate::window_bounds(settings.window_size, cx)),
         ..crate::menu_bar::window_options(cx)

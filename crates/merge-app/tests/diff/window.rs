@@ -354,3 +354,37 @@ fn each_of_two_open_windows_reports_its_own_end(cx: &mut TestAppContext) {
     assert_eq!(first.finished.codes(), [ExitCode::Resolved]);
     assert_eq!(second.finished.codes(), [ExitCode::Resolved]);
 }
+
+/// The request ends while the files are compared, so its window does not open.
+#[gpui_kit::test(iterations = 5)]
+fn a_diff_whose_request_ends_first_changes_no_theme(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+    let files = Files::new("a\n", "b\n");
+    let mut refused = 0;
+    for steps in 0..STEPS_OF_AN_OPEN {
+        let [left, right] = [Side::Left, Side::Right].map(|side| files.file(side, false));
+        let settings =
+            DiffSettings { theme: merge_config::settings::Theme::Dark, ..DiffSettings::default() };
+        let (opening, claim) = cx.update(|cx| {
+            common::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Light, None, cx);
+            let finish = merge_app::Finish::new(|_, _| {});
+            let claim = finish.close_unless_claimed(cx);
+            (merge_app::conflict_view::open(left, right, settings, finish, cx), claim)
+        });
+        for _ in 0..steps {
+            cx.executor().tick();
+        }
+        drop(claim);
+        let opened = cx.foreground_executor().block_test(opening);
+        if matches!(opened, Err(merge_app::OpenError::ParentClosed)) {
+            refused += 1;
+            assert!(!cx.update(|cx| cx.theme().is_dark()), "after {steps} steps");
+        }
+        cx.run_until_parked();
+    }
+    assert!(refused > 0, "the request ends before a window opens");
+}
+
+/// More steps of the executor than an open takes before its window.
+const STEPS_OF_AN_OPEN: usize = 6;

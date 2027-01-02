@@ -58,7 +58,9 @@ pub(crate) fn open<V: Render>(
     cx: &mut App,
     build: impl FnOnce(FocusHandle, &mut Context<V>) -> V + 'static,
 ) -> Opening<V> {
-    crate::apply_theme(theme, &colours, text, cx);
+    if let Err(over) = crate::window::apply_look(theme, &colours, text, finish, cx) {
+        return Task::ready(Err(over));
+    }
     let size = size.map(|side| side.to_pixels(cx.theme().font_size));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(None, size, cx))),

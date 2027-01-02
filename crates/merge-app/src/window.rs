@@ -745,6 +745,22 @@ pub(crate) fn open_window<V: Render>(
     })
 }
 
+/// Apply the look of a window whose end goes to `finish`. After that end no window opens, so this
+/// gives the error of [`open_window`] and changes nothing.
+pub(crate) fn apply_look(
+    theme: merge_config::settings::Theme,
+    colours: &Colours,
+    text: Pixels,
+    finish: &Finish,
+    cx: &mut App,
+) -> Result<(), OpenError> {
+    if finish.is_over() {
+        return Err(OpenError::ParentClosed);
+    }
+    crate::apply_theme(theme, colours, text, cx);
+    Ok(())
+}
+
 /// Open a window that has no end, through gpui-kit.
 pub(crate) fn open_unowned_window<V: Render>(
     options: WindowOptions,
@@ -1007,7 +1023,10 @@ pub fn open(
     finish: Finish,
     cx: &mut App,
 ) -> Opening<MergeWindow> {
-    crate::apply_theme(settings.theme, &settings.colours, settings.typography.size, cx);
+    let text = settings.typography.size;
+    if let Err(over) = apply_look(settings.theme, &settings.colours, text, &finish, cx) {
+        return Task::ready(Err(over));
+    }
     let base = settings.base_pane && !selecting(&doc);
     let panes = default_panes(&doc).with_base(base, doc.inputs());
     let window_bounds = crate::window_bounds(settings.window_size, cx);

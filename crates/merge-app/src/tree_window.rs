@@ -301,7 +301,12 @@ pub fn start(start: TreeStart, finish: Finish, cx: &mut App) -> Opening<TreeWind
         Ok(proposed) => proposed,
         Err(error) => return Task::ready(Err(error.into())),
     };
-    crate::apply_theme(settings.theme, &settings.colours, settings.typography.size, cx);
+    let text = settings.typography.size;
+    if let Err(over) =
+        crate::window::apply_look(settings.theme, &settings.colours, text, &finish, cx)
+    {
+        return Task::ready(Err(over));
+    }
     let title: SharedString = settings
         .title
         .as_deref()
