@@ -898,6 +898,8 @@ pub struct MergeWindow {
     /// The diff this window stands in for, and its view once Show as diff built it.
     stands_for: Option<Box<StandIn>>,
     diff_view: Option<Entity<DiffWindow>>,
+    /// The comparison that Show as diff waits for.
+    comparing: Option<Task<()>>,
     /// The conflicts a parent commit holds too, drawn in the inherited tone.
     inherited: Inherited,
     /// The sides that jj cancels in the conflicts, which show as sides that did not change.
@@ -1219,6 +1221,7 @@ impl MergeWindow {
             finish,
             stands_for: settings.stands_for.clone(),
             diff_view: None,
+            comparing: None,
             inherited,
             cancelled,
             save_note: None,
@@ -4379,19 +4382,32 @@ impl MergeWindow {
         Some(alert::warning_banner_with_button(NOTICE_BANNER_ID, text, button, show, cx))
     }
 
-    /// Show the diff this window stands in for, in its place in this window.
+    /// Show the diff this window stands in for, in its place in this window. The first time, the
+    /// files are compared off the UI thread, and the merge stays until then.
     fn show_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(stand_in) = self.stands_for.as_deref() else {
+        if let Some(diff) = self.diff_view.clone() {
+            return Self::swap_in(&diff, window, cx);
+        }
+        let Some(stand_in) = self.stands_for.clone().filter(|_| self.comparing.is_none()) else {
             return;
         };
-        let diff = self
-            .diff_view
-            .get_or_insert_with(|| stand_in.build(self.finish.clone(), window, cx))
-            .clone();
+        let comparing = cx.background_spawn(async move { stand_in.compare() });
+        self.comparing = Some(cx.spawn_in(window, async move |this, cx| {
+            let compared = comparing.await;
+            ignore_closed_view(this.update_in(cx, |this, window, cx| {
+                this.comparing = None;
+                let diff = compared.build(this.finish.clone(), window, cx);
+                this.diff_view = Some(diff.clone());
+                Self::swap_in(&diff, window, cx);
+            }));
+        }));
+    }
+
+    fn swap_in(diff: &Entity<DiffWindow>, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity();
         diff.update(cx, |diff, _| diff.stand_for(this));
-        crate::conflict_view::swap(&diff, window, cx);
-        crate::diff_window::show(&diff, window, cx);
+        crate::conflict_view::swap(diff, window, cx);
+        crate::diff_window::show(diff, window, cx);
     }
 
     /// The code the window ends with: `code`, or the diff's 0 when it stands in for one and
@@ -4399,6 +4415,7 @@ impl MergeWindow {
     pub(crate) fn ending(&mut self, code: ExitCode) -> ExitCode {
         // The diff view holds this one; dropping it here frees both.
         self.diff_view = None;
+        self.comparing = None;
         match code {
             ExitCode::Resolved | ExitCode::Conflicts | ExitCode::Cancelled
                 if self.stands_for.is_some() =>

@@ -24,7 +24,7 @@ use merge_syntax::language::Language;
 use merge_view::status::FileNames;
 
 use crate::decorations::{self, Fit};
-use crate::diff_window::{self, DiffFile, DiffLookup, Origin};
+use crate::diff_window::{self, Compared, DiffFile, DiffLookup, Origin};
 use crate::load_error::LoadError;
 use crate::notice::FileDialogError;
 use crate::window::{Opening, WindowSettings};
@@ -208,10 +208,11 @@ impl Load {
                     watch,
                     ..form::diff_settings(None, diff_options, settings, Some(origins), kind)
                 };
+                let compared = Compared::new([left, right], settings.options.clone());
                 Ok(Box::new(move |finish, cx| {
                     opened(
                         finish,
-                        |finish, cx| diff_window::open(left, right, settings, finish, cx),
+                        |finish, cx| diff_window::open_compared(compared, settings, finish, cx),
                         cx,
                     )
                 }))

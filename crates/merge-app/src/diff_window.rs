@@ -738,10 +738,22 @@ enum Waiting {
 }
 
 /// Open a diff window. The task fails with [`crate::OpenError::Window`] when the platform refuses a
-/// window. The end of the window goes to `finish`.
+/// window. The end of the window goes to `finish`. This compares the files on the calling thread.
+/// The product compares them off the UI thread and calls [`open_compared`].
 pub fn open(
     left: DiffFile,
     right: DiffFile,
+    settings: DiffSettings,
+    finish: Finish,
+    cx: &mut App,
+) -> Opening<DiffWindow> {
+    let compared = Compared::new([left, right], settings.options.clone());
+    open_compared(compared, settings, finish, cx)
+}
+
+/// [`open`] on files that are compared already, under the options of `settings`.
+pub(crate) fn open_compared(
+    compared: Compared,
     settings: DiffSettings,
     finish: Finish,
     cx: &mut App,
@@ -752,7 +764,7 @@ pub fn open(
         ..crate::menu_bar::window_options(cx)
     };
     crate::window::open_window(options, &finish.clone(), cx, move |window, cx| {
-        let view = build(left, right, &settings, finish, window, cx);
+        let view = build_compared(compared, &settings, finish, window, cx);
         show(&view, window, cx);
         view
     })
@@ -779,20 +791,8 @@ impl Compared {
     }
 }
 
-/// The diff window's view on `left` and `right`, built in `window`, on its first difference.
-pub(crate) fn build(
-    left: DiffFile,
-    right: DiffFile,
-    settings: &DiffSettings,
-    finish: Finish,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<DiffWindow> {
-    let compared = Compared::new([left, right], settings.options.clone());
-    build_compared(compared, settings, finish, window, cx)
-}
-
-/// [`build`] on files that are compared already, under the options of `settings`.
+/// The diff window's view on `compared`, files compared under the options of `settings`, built in
+/// `window`, on its first difference.
 pub(crate) fn build_compared(
     compared: Compared,
     settings: &DiffSettings,

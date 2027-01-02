@@ -11,8 +11,8 @@ use merge_session::resolve::ConflictPair;
 use vcs::{CommitId, RepoKind};
 
 use crate::diff_window::{
-    self, ConflictHelp, ConflictMerge, DiffFile, DiffSettings, DiffWindow, Origin, Pairing,
-    Resolver,
+    self, Compared, ConflictHelp, ConflictMerge, DiffFile, DiffSettings, DiffWindow, Origin,
+    Pairing, Resolver,
 };
 use crate::load_error::LoadError;
 use crate::window::{Editing, MergeWindow, OpenError, WindowSettings};
@@ -42,15 +42,29 @@ impl StandIn {
         Self { left: read_only(left), right: read_only(right), settings }
     }
 
-    /// Build the diff's view in `window`. Sides share their text, so the copies are O(1).
+    /// Compare the sides. The cost grows with their size, so call it off the UI thread.
+    pub(crate) fn compare(self) -> ComparedStandIn {
+        let Self { left, right, settings } = self;
+        let compared = Compared::new([left, right], settings.options.clone());
+        ComparedStandIn { compared, settings }
+    }
+}
+
+/// A [`StandIn`] with its differences.
+pub(crate) struct ComparedStandIn {
+    compared: Compared,
+    settings: DiffSettings,
+}
+
+impl ComparedStandIn {
+    /// Build the diff's view in `window`.
     pub(crate) fn build(
-        &self,
+        self,
         finish: Finish,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<DiffWindow> {
-        let (left, right) = (self.left.clone(), self.right.clone());
-        diff_window::build(left, right, &self.settings, finish, window, cx)
+        diff_window::build_compared(self.compared, &self.settings, finish, window, cx)
     }
 }
 
@@ -81,37 +95,62 @@ pub fn open(
     finish: Finish,
     cx: &mut App,
 ) -> Opening {
-    let Some(plan) = Plan::of(&left, &right, &settings) else {
-        return as_diff(diff_window::open(left, right, settings, finish, cx), cx);
-    };
-    let titles = [&left, &right].map(|side| SharedString::from(side.origin.name().into_owned()));
-    // A clone of `Text` shares its bytes.
-    let resolved = right.text.clone();
-    let Some(loading) = finish.read_repository(cx, move || plan.load(titles, resolved)) else {
+    let prepared = finish.read_repository(cx, move || Prepared::of(left, right, settings));
+    let Some(prepared) = prepared else {
         return Task::ready(Err(OpenError::ParentClosed));
     };
-    cx.spawn(async move |cx| match loading.await {
-        Ok((doc, merge)) => {
-            let stands_for = Some(Box::new(StandIn::new(left, right, settings)));
-            let merge = WindowSettings { stands_for, ..merge };
-            let (window, view) =
-                cx.update(|cx| crate::window::open(doc, merge, finish, cx)).await?;
-            Ok((window, Opened::Merge(view)))
-        }
-        Err(error) => {
-            tracing::warn!(%error, "the conflict did not open; its markers show instead");
-            let failed = Some(crate::error_text::describe(&error).into());
-            let settings = DiffSettings { failed, ..settings };
-            let (window, view) =
-                cx.update(|cx| diff_window::open(left, right, settings, finish, cx)).await?;
-            Ok((window, Opened::Diff(view)))
-        }
+    // The end of the request waits for the window from here, not only from its creation.
+    let pending = finish.begin_open();
+    cx.spawn(async move |cx| {
+        let opened = match prepared.await {
+            Prepared::Merge(doc, settings) => {
+                let opening = cx.update(|cx| crate::window::open(doc, *settings, finish, cx));
+                opening.await.map(|(window, view)| (window, Opened::Merge(view)))
+            }
+            Prepared::Diff(compared, settings) => {
+                let opening =
+                    cx.update(|cx| diff_window::open_compared(compared, *settings, finish, cx));
+                opening.await.map(|(window, view)| (window, Opened::Diff(view)))
+            }
+        };
+        drop(pending);
+        opened
     })
 }
 
-/// `opening`, as [`open`] gives it.
-fn as_diff(opening: crate::window::Opening<DiffWindow>, cx: &mut App) -> Opening {
-    cx.spawn(async move |_| opening.await.map(|(window, view)| (window, Opened::Diff(view))))
+/// What a window shows, ready to open.
+enum Prepared {
+    Merge(MergeDocument, Box<WindowSettings>),
+    Diff(Compared, Box<DiffSettings>),
+}
+
+impl Prepared {
+    /// Read the conflict that opens in place of the diff, else compare the sides. The cost grows
+    /// with their size, and this can block on the repository, so call it off the UI thread.
+    fn of(left: DiffFile, right: DiffFile, settings: DiffSettings) -> Self {
+        let Some(plan) = Plan::of(&left, &right, &settings) else {
+            return Self::diff(left, right, settings);
+        };
+        let titles =
+            [&left, &right].map(|side| SharedString::from(side.origin.name().into_owned()));
+        // A clone of `Text` shares its bytes.
+        match plan.load(titles, right.text.clone()) {
+            Ok((doc, merge)) => {
+                let stands_for = Some(Box::new(StandIn::new(left, right, settings)));
+                Self::Merge(doc, Box::new(WindowSettings { stands_for, ..merge }))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the conflict did not open; its markers show instead");
+                let failed = Some(crate::error_text::describe(&error).into());
+                Self::diff(left, right, DiffSettings { failed, ..settings })
+            }
+        }
+    }
+
+    fn diff(left: DiffFile, right: DiffFile, settings: DiffSettings) -> Self {
+        let compared = Compared::new([left, right], settings.options.clone());
+        Self::Diff(compared, Box::new(settings))
+    }
 }
 
 /// Which merge window a diff's conflicts open in.

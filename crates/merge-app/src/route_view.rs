@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::scale::{self, at_base};
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use gpui_kit::Rems;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::native_menu::NativeMenu;
@@ -38,7 +38,7 @@ use merge_session::repository::Discovery;
 use vcs::{CommitId, RepoKind};
 
 use crate::diff_window::{
-    self, ChangePicked, Chrome, DiffFile, DiffSettings, DiffWindow, LineMark, MarkClicked,
+    self, ChangePicked, Chrome, Compared, DiffFile, DiffSettings, DiffWindow, LineMark, MarkClicked,
 };
 use crate::file_list::{self, Count, Counted, Dot, FileEvent, FileList, Marks, RouteMenu};
 use crate::pick_list::{self, State};
@@ -658,14 +658,16 @@ impl RouteView {
         self.reveal(window, cx);
     }
 
-    /// Load the panes of file `file`, off the UI thread.
+    /// Load and compare the panes of file `file`, off the UI thread.
     fn load(&mut self, file: usize, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.source.at.clone();
         let path = self.changes[self.files[file].start].path.clone();
         let (cwd, discovery) = (self.source.cwd.clone(), self.source.discovery.clone());
+        let (titles, base) = (self.source.titles.clone(), self.source.settings.clone());
         let loaded = cx.background_spawn(async move {
             let mut repo = discovery.find([cwd.as_path()]);
-            merge_session::native::load_absorbed(&mut repo, &at, &path)
+            let loaded = merge_session::native::load_absorbed(&mut repo, &at, &path)?;
+            Ok(compare(loaded, &path, titles, base))
         });
         let landing = cx.spawn_in(window, async move |this, cx| {
             let loaded = loaded.await;
@@ -679,41 +681,18 @@ impl RouteView {
     fn loaded(
         &mut self,
         file: usize,
-        loaded: Result<AbsorbedFile, NativeError>,
+        loaded: Result<(Compared, DiffSettings), NativeError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let AbsorbedFile { parents, at, .. } = match loaded {
+        let (compared, settings) = match loaded {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.panes[file] = Panes::Failed(Note::failed(&error).text().to_owned().into());
                 return cx.notify();
             }
         };
-        let [left_title, right_title] = self.source.titles.clone();
-        let left = DiffFile::revision(parents, left_title);
-        let right = match at {
-            Some(text) => DiffFile::revision(text, right_title),
-            None => {
-                DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&right_title))
-            }
-        };
-        let base = self.source.settings.clone();
-        // The changes are whole lines: a setting that ignores whitespace would hide one.
-        let options = DiffOptions {
-            algorithm: base.diff_options.algorithm,
-            intraline: base.diff_options.intraline,
-            ..DiffOptions::default()
-        };
-        let path = &self.changes[self.files[file].start].path;
-        let title = Some(strings::shown_path(path.as_str()).into_owned());
-        let settings = DiffSettings {
-            watch: false,
-            chrome: Chrome::Embedded,
-            layout: merge_config::settings::DiffLayout::SideBySide,
-            ..crate::form::diff_settings(title, options, directed(base), None, Some(RepoKind::Jj))
-        };
-        let diff = diff_window::build(left, right, &settings, Finish::of_part(), window, cx);
+        let diff = diff_window::build_compared(compared, &settings, Finish::of_part(), window, cx);
         let clicks = cx.subscribe(&diff, move |this, _, clicked: &MarkClicked, cx| {
             this.mark_clicked(file, *clicked, cx);
         });
@@ -1123,6 +1102,35 @@ fn counts(
 fn pane_lines(diff: &Entity<DiffWindow>, cx: &App) -> [usize; 2] {
     let last = diff.read(cx).document().regions().last();
     [Side::Left, Side::Right].map(|side| last.map_or(0, |region| region.lines(side).end))
+}
+
+/// The two sides of `path` with their differences, and the settings of its panes.
+fn compare(
+    AbsorbedFile { parents, at, .. }: AbsorbedFile,
+    path: &Utf8Path,
+    [left_title, right_title]: [String; 2],
+    base: WindowSettings,
+) -> (Compared, DiffSettings) {
+    let left = DiffFile::revision(parents, left_title);
+    let right = match at {
+        Some(text) => DiffFile::revision(text, right_title),
+        None => DiffFile::revision(Text::from_utf8(String::new()), strings::no_file(&right_title)),
+    };
+    // The changes are whole lines: a setting that ignores whitespace would hide one.
+    let options = DiffOptions {
+        algorithm: base.diff_options.algorithm,
+        intraline: base.diff_options.intraline,
+        ..DiffOptions::default()
+    };
+    let title = Some(strings::shown_path(path.as_str()).into_owned());
+    let compared = Compared::new([left, right], options.clone());
+    let settings = DiffSettings {
+        watch: false,
+        chrome: Chrome::Embedded,
+        layout: merge_config::settings::DiffLayout::SideBySide,
+        ..crate::form::diff_settings(title, options, directed(base), None, Some(RepoKind::Jj))
+    };
+    (compared, settings)
 }
 
 /// `base` with the panes in the colours of a routing: `@-` in grey, and what `@` adds in the

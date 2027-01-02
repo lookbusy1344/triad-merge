@@ -143,6 +143,22 @@ fn show_as_diff_and_show_as_merge_swap_the_views_in_one_window(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn show_as_diff_compares_the_files_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fixture = stopped();
+    open(cx, fixture.root().as_std_path(), None);
+    let (merge, _) = only_window::<MergeWindow>(cx);
+    act(cx, merge, |window, cx| {
+        window.render_frame(cx);
+        window.click(SHOW_DIFF_ID, cx);
+        window.click(SHOW_DIFF_ID, cx);
+    });
+    assert_eq!(windows::<DiffWindow>(cx).len(), 0, "not compared yet");
+    assert_eq!(windows::<MergeWindow>(cx).len(), 1, "the merge stays until then");
+    cx.run_until_parked();
+    assert_eq!(only_window::<DiffWindow>(cx).0, merge);
+}
+
+#[gpui_kit::test]
 fn closing_the_diff_closes_the_window_as_the_merge_view_would(cx: &mut TestAppContext) {
     let fixture = stopped();
     let root = fixture.root().as_std_path();
