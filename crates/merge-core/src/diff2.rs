@@ -1324,6 +1324,18 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_lines_that_share_letters_get_no_marks() {
+        // The lines share `///`, `of`, the brackets and a comma: 10 of 56 characters.
+        assert_eq!(
+            marks_of(
+                "/// One button of [`segments`], after Zed's `ToggleButtonGroup`\n",
+                "/// The label of a [`word_segment`], as that of a text button.\n",
+            ),
+            Marks::default()
+        );
+    }
+
+    #[test]
     fn pairs_after_an_unlike_pair_still_take_marks() {
         // "abcd\n" is 5 bytes and "foo ba" 6, so the changed letter sits at byte 11.
         assert_eq!(marks_of("abcd\nfoo bar\n", "axyz\nfoo baz\n"), marked(&[11..12], &[11..12]));
@@ -1334,10 +1346,11 @@ mod tests {
         let options = DiffOptions { intraline: Similarity::NONE, ..DiffOptions::default() };
         let mut d = DiffDocument::new(&text("abcd\n"), &text("axyz\n"), options);
         let (_, marks) = d.marking().expect("regions are current").run();
-        assert_eq!(marks, marked(&[1..4], &[1..4]));
+        // The one letter that stays is less than half of the word, so the word is marked whole.
+        assert_eq!(marks, marked(&[0..4], &[0..4]));
         d.edit(Side::Left, insert(0, "q")).expect("edits");
-        // "qabcd" against "axyz": only "a" stays, still marked under no floor.
-        assert_eq!(d.recompute().run().marks, marked(&[0..1, 2..5], &[1..4]));
+        // "qabcd" against "axyz": nothing stays, still marked under no floor.
+        assert_eq!(d.recompute().run().marks, marked(&[0..5], &[0..4]));
     }
 
     #[test]

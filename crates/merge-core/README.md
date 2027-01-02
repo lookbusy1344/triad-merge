@@ -5,7 +5,7 @@ Text decode, line diff, three-way alignment, region classes, resolution state, u
 Public API:
 
 - `text`: `Text::decode` and `Text::encode`, line access, `dominant_ending`, `output_encoding` and `typed_ending` (spec §4.1).
-- `diff`: `diff_lines` with three algorithms, four whitespace modes and a line-ending rule. Also `diff_chars`, `intraline_hunks` and `line_key` (spec §4.2).
+- `diff`: `diff_lines` with three algorithms, four whitespace modes and a line-ending rule. Also `diff_words`, `intraline_hunks` and `line_key` (spec §4.2).
 - `merge3`: `Inputs`, `align` and the classified `Region`s of a merge with n sides and n − 1 bases (spec §4.3).
   - `Alignment` holds the semantics of git or jj (`Semantics`), the same-change rule (`SameChange`), word-level merge (`HunkLevel`), the diff options and refinement (`Refine`). `MergeOptions::alignment` builds it.
   - `align_merged` also keeps the text of each `WordMerged` region. `word_merge` calculates one region from the inputs when a caller asks for it.

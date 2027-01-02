@@ -30,7 +30,7 @@ pub enum CellSpans {
     None,
     /// Byte ranges within the line, sorted and disjoint.
     Ranges(Vec<Range<usize>>),
-    /// A line too long for a character diff (`MAX_INTRALINE_DIFF_CHARS`).
+    /// A line too long for a word diff (`MAX_INTRALINE_DIFF_CHARS`).
     WholeLine,
 }
 
@@ -100,7 +100,7 @@ fn spans(doc: &MergeDocument, region: &Region, sources: &[Source], offset: usize
         (offset < lines.len()).then(|| inputs.text(source).line(lines.start + offset))
     };
     let floor = doc.options().diff.intraline;
-    // Each like side's character diff from base; `None` inside when a line is too long. A
+    // Each like side's word diff from base; `None` inside when a line is too long. A
     // side under the floor takes no part.
     let diffs: Vec<(usize, Option<Vec<Hunk>>)> =
         match (region.kind, line(Source::Base(REFERENCE_BASE))) {
@@ -217,7 +217,8 @@ mod tests {
             ..MergeOptions::default()
         };
         let d = doc_with("abcd\n", "axyz\n", "abce\n", options);
-        assert_eq!(row(&d, PaneSet::LeftBaseRight, 0), [at(&[1..4]), at(&[1..4]), at(&[3..4])]);
+        // The one letter that left keeps is less than half of the word, so it is marked whole.
+        assert_eq!(row(&d, PaneSet::LeftBaseRight, 0), [at(&[0..4]), at(&[0..4]), at(&[3..4])]);
     }
 
     #[test]

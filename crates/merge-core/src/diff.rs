@@ -1,4 +1,4 @@
-//! Line and character diffs over decoded text (spec §4.2).
+//! Line and word diffs over decoded text (spec §4.2).
 //!
 //! Whitespace modes change only the key a line is interned under, so they change which lines
 //! compare equal and never the bytes. Whitespace means space, tab and `\r`, as in git's
@@ -6,7 +6,7 @@
 //! with [`LineEndingRule::Compare`]. [`CaseRule::Ignore`] folds the key's case last.
 
 use std::borrow::Cow;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use imara_diff::{Diff, InternedInput};
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use crate::histogram::{self, Placement};
 use crate::pattern::{self, Patterns};
 use crate::text::Text;
 
-/// Lines with more characters than this get no character-level diff; the view highlights
+/// Lines with more characters than this get no word-level diff; the view highlights
 /// the whole line instead (spec §5).
 pub const MAX_INTRALINE_DIFF_CHARS: usize = 10_000;
 
@@ -90,7 +90,7 @@ pub struct DiffOptions {
     pub intraline: Similarity,
 }
 
-/// The least share of a changed line pair's characters the character diff must keep for
+/// The least share of a changed line pair's characters the word diff must keep for
 /// the pair to take intra-line marks (spec §5): kept characters other than whitespace,
 /// over those of the longer line. Held in thousandths, so options stay `Eq`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -195,7 +195,7 @@ impl From<Whitespace> for Comparison<'_> {
 }
 
 /// One change: `before` is replaced by `after`. Line ranges from [`diff_lines`], byte ranges
-/// from [`diff_chars`]. Either range may be empty, for a pure insertion or deletion.
+/// from [`diff_words`]. Either range may be empty, for a pure insertion or deletion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hunk {
     pub before: Range<usize>,
@@ -281,31 +281,104 @@ fn keys<'t>(text: &'t Text, mode: Comparison<'_>) -> impl Iterator<Item = Key<'t
     text.lines().map(move |line| Key(line_key(line, mode)))
 }
 
-/// The character-level changes that turn `before` into `after`, as byte ranges on UTF-8
-/// boundaries.
+/// The least share of the shorter text that two replaced texts must have in common at their
+/// start and end to keep it, as one part in this number.
+const SHARED_ENDS_PART: usize = 2;
+
+/// The letters of scripts that put no spaces between words: Thai and Lao, Myanmar, Khmer,
+/// Hiragana and Katakana, and the Han blocks.
+const UNSPACED_LETTERS: [RangeInclusive<char>; 7] = [
+    '\u{0E00}'..='\u{0EFF}',
+    '\u{1000}'..='\u{109F}',
+    '\u{1780}'..='\u{17FF}',
+    '\u{3040}'..='\u{30FF}',
+    '\u{3400}'..='\u{9FFF}',
+    '\u{F900}'..='\u{FAFF}',
+    '\u{20000}'..='\u{3FFFF}',
+];
+
+/// The changes that turn `before` into `after`, word by word, as byte ranges on UTF-8
+/// boundaries. Where words replace others, the start and end that the two texts share stay,
+/// if they are at least half of the shorter text.
 #[must_use]
-pub fn diff_chars(before: &str, after: &str) -> Vec<Hunk> {
+pub fn diff_words(before: &str, after: &str) -> Vec<Hunk> {
     let mut input = InternedInput::default();
-    input.update_before(before.chars());
-    input.update_after(after.chars());
-    // Histogram does badly on small alphabets such as characters, so this is always Myers.
+    input.update_before(words(before));
+    input.update_after(words(after));
+    // Histogram does badly on tokens that repeat often, such as spaces, so this is always Myers.
     let mut diff = Diff::compute(imara_diff::Algorithm::Myers, &input);
     diff.postprocess_no_heuristic(&input);
-    let (before_at, after_at) = (char_offsets(before), char_offsets(after));
+    let (before_at, after_at) = (word_offsets(before), word_offsets(after));
     diff.hunks()
         .map(|h| Hunk {
             before: before_at[widen_one(h.before.start)]..before_at[widen_one(h.before.end)],
             after: after_at[widen_one(h.after.start)]..after_at[widen_one(h.after.end)],
         })
+        .map(|hunk| without_shared_ends(before, after, hunk))
         .collect()
 }
 
-/// [`diff_chars`] for a changed line pair, or `None` when either line is longer than
+/// The words of `text`, in order: each run of letters, digits and `_`, and each other character
+/// alone. A letter of a script without spaces is a word alone.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let first = rest.chars().next()?;
+        let len = if joins_word(first) {
+            rest.find(|c| !joins_word(c)).unwrap_or(rest.len())
+        } else {
+            first.len_utf8()
+        };
+        let (word, tail) = rest.split_at(len);
+        rest = tail;
+        Some(word)
+    })
+}
+
+/// Whether `c` is in one word with the same kind of character beside it.
+fn joins_word(c: char) -> bool {
+    c == '_'
+        || c.is_ascii_alphanumeric()
+        || (!c.is_ascii()
+            && c.is_alphanumeric()
+            && !UNSPACED_LETTERS.iter().any(|letters| letters.contains(&c)))
+}
+
+/// `hunk` without the start and the end that its two texts share, or whole when these are less
+/// than one part in [`SHARED_ENDS_PART`] of the shorter text.
+fn without_shared_ends(before: &str, after: &str, hunk: Hunk) -> Hunk {
+    let (old, new) = (&before[hunk.before.clone()], &after[hunk.after.clone()]);
+    let start = shared(old.chars(), new.chars());
+    let end = shared(old[start.bytes..].chars().rev(), new[start.bytes..].chars().rev());
+    let shorter = old.chars().count().min(new.chars().count());
+    if (start.chars + end.chars) * SHARED_ENDS_PART < shorter {
+        return hunk;
+    }
+    let trimmed = |range: Range<usize>| range.start + start.bytes..range.end - end.bytes;
+    Hunk { before: trimmed(hunk.before), after: trimmed(hunk.after) }
+}
+
+/// The size of the text that two others have in common.
+#[derive(Clone, Copy, Default)]
+struct Shared {
+    chars: usize,
+    bytes: usize,
+}
+
+/// The characters that `a` and `b` share before their first difference.
+fn shared(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> Shared {
+    a.zip(b).take_while(|(a, b)| a == b).fold(Shared::default(), |sum, (c, _)| Shared {
+        chars: sum.chars + 1,
+        bytes: sum.bytes + c.len_utf8(),
+    })
+}
+
+/// [`diff_words`] for a changed line pair, or `None` when either line is longer than
 /// [`MAX_INTRALINE_DIFF_CHARS`] characters.
 #[must_use]
 pub fn intraline_hunks(before: &str, after: &str) -> Option<Vec<Hunk>> {
     let within = |line: &str| line.chars().count() <= MAX_INTRALINE_DIFF_CHARS;
-    (within(before) && within(after)).then(|| diff_chars(before, after))
+    (within(before) && within(after)).then(|| diff_words(before, after))
 }
 
 /// The intra-line marks of the changed line pair `before` and `after` under `floor`.
@@ -414,9 +487,14 @@ impl AsRef<[u8]> for Key<'_> {
     }
 }
 
-/// Byte offset of each character, then the string's length, indexed by character position.
-fn char_offsets(text: &str) -> Vec<usize> {
-    text.char_indices().map(|(at, _)| at).chain(std::iter::once(text.len())).collect()
+/// The byte offset of each of the [`words`] of `text`, then the length of `text`.
+fn word_offsets(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(words(text).scan(0, |at, word| {
+            *at += word.len();
+            Some(*at)
+        }))
+        .collect()
 }
 
 // Every supported target has a `usize` of at least 32 bits, so `widen_one` loses nothing.
@@ -970,32 +1048,32 @@ mod tests {
 
     #[test]
     fn identical_strings_have_no_char_hunks() {
-        assert_eq!(diff_chars("abc", "abc"), []);
-        assert_eq!(diff_chars("", ""), []);
+        assert_eq!(diff_words("abc", "abc"), []);
+        assert_eq!(diff_words("", ""), []);
     }
 
     #[test]
     fn pure_char_insertion() {
-        assert_eq!(diff_chars("ac", "abc"), [hunk(1..1, 1..2)]);
-        assert_eq!(diff_chars("", "ab"), [hunk(0..0, 0..2)]);
+        assert_eq!(diff_words("ac", "abc"), [hunk(1..1, 1..2)]);
+        assert_eq!(diff_words("", "ab"), [hunk(0..0, 0..2)]);
     }
 
     #[test]
     fn pure_char_deletion() {
-        assert_eq!(diff_chars("abc", "ac"), [hunk(1..2, 1..1)]);
+        assert_eq!(diff_words("abc", "ac"), [hunk(1..2, 1..1)]);
     }
 
     #[test]
     fn replacement_in_the_middle() {
-        assert_eq!(diff_chars("a cat sat", "a dog sat"), [hunk(2..5, 2..5)]);
+        assert_eq!(diff_words("a cat sat", "a dog sat"), [hunk(2..5, 2..5)]);
     }
 
     #[test]
     fn multibyte_characters_give_byte_ranges_on_char_boundaries() {
         // é and ü are two bytes each; the emoji is four.
-        assert_eq!(diff_chars("aéb", "aüb"), [hunk(1..3, 1..3)]);
-        assert_eq!(diff_chars("x\u{1F600}", "x"), [hunk(1..5, 1..1)]);
-        assert_eq!(diff_chars("é", "éé"), [hunk(2..2, 2..4)]);
+        assert_eq!(diff_words("aéb", "aüb"), [hunk(1..3, 1..3)]);
+        assert_eq!(diff_words("x\u{1F600}", "x"), [hunk(1..5, 1..1)]);
+        assert_eq!(diff_words("é", "éé"), [hunk(2..2, 2..4)]);
     }
 
     #[test]
@@ -1024,6 +1102,40 @@ mod tests {
         // 10 000 two-byte characters: 20 000 bytes but within the limit.
         let wide = "é".repeat(MAX_INTRALINE_DIFF_CHARS);
         assert_eq!(intraline_hunks(&wide, &wide), Some(vec![]));
+    }
+
+    #[test]
+    fn letters_inside_unrelated_words_do_not_match() {
+        // `start` and `size` share only their first letter, 1 of the 4 in `size`.
+        assert_eq!(diff_words("x = start;", "x = size;"), [hunk(4..9, 4..8)]);
+        // `label` and `table` share `ab`, but not their start or their end.
+        assert_eq!(diff_words("a label b", "a table b"), [hunk(2..7, 2..7)]);
+    }
+
+    #[test]
+    fn a_word_keeps_its_start_and_end_from_half_of_the_shorter_word() {
+        // `ab` stays: 2 of the 4 in `abcd`, then 2 of the 5 in `abcde`.
+        assert_eq!(diff_words("abcd", "abxyz"), [hunk(2..4, 2..5)]);
+        assert_eq!(diff_words("abcde", "abvxyz"), [hunk(0..5, 0..6)]);
+        // `re` and `s` stay: 3 of 5.
+        assert_eq!(diff_words("reads", "rewrites"), [hunk(2..4, 2..7)]);
+        assert_eq!(diff_words("segments()", "segment()"), [hunk(7..8, 7..7)]);
+        assert_eq!(diff_words("segment()", "word_segment()"), [hunk(0..0, 0..5)]);
+    }
+
+    #[test]
+    fn the_shared_start_and_end_of_a_word_do_not_overlap() {
+        assert_eq!(diff_words("aaa", "aaaa"), [hunk(3..3, 3..4)]);
+        assert_eq!(diff_words("aba", "ababa"), [hunk(3..3, 3..5)]);
+    }
+
+    #[test]
+    fn each_character_is_a_word_in_a_script_without_spaces() {
+        // Each character is three bytes. The third and the fifth change.
+        assert_eq!(
+            diff_words("東京都に行く", "東京市に来く"),
+            [hunk(6..9, 6..9), hunk(12..15, 12..15)]
+        );
     }
 
     const HALF: Similarity = Similarity::DEFAULT;
@@ -1219,15 +1331,15 @@ mod tests {
         }
 
         #[test]
-        fn char_hunks_rebuild_after(
+        fn word_hunks_rebuild_after(
             before in "[ab é😀]{0,16}",
             after in "[ab é😀]{0,16}",
         ) {
-            let hunks = diff_chars(&before, &after);
+            let hunks = diff_words(&before, &after);
             let mut out = String::new();
             let mut at = 0;
             for h in &hunks {
-                prop_assert!(h.before.start >= at, "char hunks out of order");
+                prop_assert!(h.before.start >= at, "word hunks out of order");
                 prop_assert!(!h.before.is_empty() || !h.after.is_empty(), "empty hunk");
                 out.push_str(&before[at..h.before.start]);
                 out.push_str(&after[h.after.clone()]);

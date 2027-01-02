@@ -334,7 +334,7 @@ The view model: all that the windows calculate other than the drawing. It change
 
 - **`chunks`**: `ChunkedSpans` schedules syntax parses for the top panes. A row on the screen asks for its line, and that queues its chunk and the chunks next to it. `next_parse` gives the queued chunk nearest the focus, while fewer than `Limits::in_flight` parses run. A maximum of `Limits::cached` chunks keep their spans. The window runs the parses on the background executor of GPUI.
 - **`lookalikes`**: `Marking` gives the lookalike characters of one line to mark. It marks letters in each text and punctuation only in code, its comments and strings included.
-- **`highlight`**: intra-line character highlights for each region, in a small LRU cache. The cache stays valid after edits that keep the regions.
+- **`highlight`**: intra-line highlights for each region, in a small LRU cache. The cache stays valid after edits that keep the regions.
 - **`runs`**: the text of a cell as styled runs: syntax colours, with highlights and search matches over them. The style type is generic, so no GPUI type gets in.
 - **`long_lines`**: the columns of the long lines of an input, and the part of one that a top pane draws.
 - **`tabs`**: a line as it draws outside an editor: tabs to stops, invisible characters as badges, visible whitespace as symbols.
