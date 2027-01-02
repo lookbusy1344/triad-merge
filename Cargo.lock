@@ -664,7 +664,7 @@ dependencies = [
  "num-traits",
  "pastey 0.1.1",
  "rayon",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "v_frame",
  "y4m",
 ]
@@ -1512,7 +1512,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2041,7 +2041,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
 dependencies = [
  "memchr",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -3314,7 +3314,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "windows 0.62.2",
 ]
 
@@ -3376,7 +3376,7 @@ dependencies = [
  "spin 0.10.1",
  "strum",
  "taffy",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tiny-skia-path",
  "ttf-parser",
  "unicode-segmentation",
@@ -3571,7 +3571,7 @@ dependencies = [
  "spin 0.10.1",
  "strum",
  "taffy",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tiny-skia-path",
  "ttf-parser",
  "unicode-segmentation",
@@ -3618,7 +3618,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "pathfinder_geometry",
  "smallvec",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "zed-font-kit 0.14.1-zed",
 ]
 
@@ -4037,7 +4037,7 @@ dependencies = [
  "pathfinder_geometry",
  "serde_json",
  "smallvec",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "zed-font-kit 0.3.0",
 ]
 
@@ -5101,7 +5101,7 @@ dependencies = [
  "rand_chacha 0.10.1",
  "serde",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "toml_edit 0.25.22+spec-1.1.0",
 ]
 
@@ -5130,7 +5130,7 @@ dependencies = [
  "regex",
  "serde",
  "smallvec",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -5166,7 +5166,7 @@ dependencies = [
  "ref-cast",
  "smallvec",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -5181,7 +5181,7 @@ dependencies = [
  "pest",
  "pest_derive",
  "strsim",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -5201,7 +5201,7 @@ dependencies = [
  "prost",
  "smallvec",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -5242,7 +5242,7 @@ dependencies = [
  "serde",
  "smallvec",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -5259,7 +5259,7 @@ dependencies = [
  "rustix",
  "same-file",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
  "windows-sys 0.61.2",
  "winreg",
@@ -5286,7 +5286,7 @@ dependencies = [
  "rayon",
  "serde",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -5306,7 +5306,7 @@ dependencies = [
  "prost",
  "smallvec",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
 ]
 
@@ -5320,7 +5320,7 @@ dependencies = [
  "gix-ignore",
  "jj-config",
  "jj-core",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -5787,7 +5787,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
  "tracing-subscriber",
  "vcs",
@@ -5815,7 +5815,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-appender",
@@ -5836,7 +5836,7 @@ dependencies = [
  "serde",
  "strum",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -5844,7 +5844,7 @@ name = "merge-content"
 version = "0.9.0"
 dependencies = [
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -5863,7 +5863,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "unicase",
 ]
 
@@ -5896,7 +5896,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "vcs",
@@ -5910,7 +5910,7 @@ version = "0.9.0"
 dependencies = [
  "criterion",
  "merge-core",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
  "tree-sitter",
  "tree-sitter-bash",
@@ -5943,7 +5943,7 @@ dependencies = [
  "merge-core",
  "merge-syntax",
  "smallvec",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
  "unicode-bidi",
  "vcs",
@@ -6057,7 +6057,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "unicode-ident",
 ]
 
@@ -7434,7 +7434,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "rustls",
  "socket2",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tokio",
  "tracing",
  "web-time",
@@ -7456,7 +7456,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tinyvec",
  "tracing",
  "web-time",
@@ -7643,7 +7643,7 @@ dependencies = [
  "rand 0.9.5",
  "rand_chacha 0.9.0",
  "simd_helpers",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "v_frame",
  "wasm-bindgen",
 ]
@@ -7773,7 +7773,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8830,7 +8830,7 @@ version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
 dependencies = [
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "windows 0.62.2",
  "windows-version",
 ]
@@ -8879,11 +8879,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.23"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9db61b622b9f55b89547fe01fd3aa62b9a706d134861ddb1756ee1ddab6749e2"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.23",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -8899,13 +8899,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.23"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "647b465dac7ed29b9fc76840e98499e8923b0a8f4c559590c8a5aead4a78422b"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -9247,7 +9248,7 @@ checksum = "56e3fe0775abb70cbc66b077673efaa6dcaaf562728ff553d61e82537737a554"
 dependencies = [
  "crossbeam-channel",
  "symlink",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "time",
  "tracing-subscriber",
 ]
@@ -9505,7 +9506,7 @@ dependencies = [
  "merge-view",
  "sys-locale",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "vcs",
  "vcs-jj",
 ]
@@ -9837,7 +9838,7 @@ version = "0.9.0"
 dependencies = [
  "camino",
  "merge-content",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -9848,7 +9849,7 @@ dependencies = [
  "gix",
  "merge-content",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "vcs",
  "vcs-git",
 ]
@@ -9872,7 +9873,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "tracing",
  "vcs",
  "vcs-git",
@@ -10232,7 +10233,7 @@ dependencies = [
  "rustc-hash 1.1.0",
  "scopeguard",
  "smallvec",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-linux-android-bsd",
@@ -10331,7 +10332,7 @@ dependencies = [
  "scopeguard",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -10480,7 +10481,7 @@ checksum = "3a4df73e95feddb9ec1a7e9c2ca6323b8c97d5eeeff78d28f1eccdf19c882b24"
 dependencies = [
  "parking_lot 0.12.5",
  "rayon",
- "thiserror 2.0.23",
+ "thiserror 2.0.27",
  "windows 0.61.3",
  "windows-future 0.2.1",
 ]
