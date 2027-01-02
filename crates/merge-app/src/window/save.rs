@@ -234,7 +234,8 @@ impl MergeWindow {
             let written = cx
                 .background_spawn(async move { writing.run(|| pending.write(&path), problem_of) })
                 .await;
-            ignore_closed_view(this.update(cx, |this, cx| {
+            // The view can live longer than its window, which then shows no problem.
+            ignore_closed_view(this.update_in(cx, |this, _, cx| {
                 written.show(|written| this.copy_written(written, unresolved, cx));
             }));
         });

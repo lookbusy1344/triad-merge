@@ -7,11 +7,11 @@ use std::rc::Rc;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, TestAppContext, VisualTestContext, Window};
-use merge_app::FormError;
 use merge_app::diff_window::DiffWindow;
 use merge_app::image_window::heading_id;
 use merge_app::settings_banner::BANNER_ID;
 use merge_app::window::JOURNAL_DEBOUNCE;
+use merge_app::{FormError, MergeWindow};
 use merge_core::diff2::Side;
 use merge_core::text::DecodeError;
 use tempfile::TempDir;
@@ -564,6 +564,32 @@ fn a_diff_removed_during_a_save_ends_after_the_write(cx: &mut TestAppContext) {
             assert_eq!(end.outcome, Outcome::Cancelled);
             assert_eq!(last, "a\nb\nC\nx", "the save that the user asked for lands");
             assert_eq!(in_callback, last, "{view:?}, after {steps} steps");
+            if !saving {
+                break;
+            }
+        }
+    }
+}
+
+/// The directory of the copy does not exist, so its write fails.
+#[gpui_kit::test(iterations = 10)]
+fn a_copy_that_fails_after_the_removal_of_its_window_gives_its_problem(cx: &mut TestAppContext) {
+    host(cx);
+    for view in VIEWS {
+        for steps in 0.. {
+            let dir = files();
+            let copy = dir.path().join("missing").join("copy");
+            let save = |window: &mut Window, cx: &mut App| {
+                let root = window.root::<Root>().flatten().expect("a window of triad");
+                let view = root.read(cx).view().clone().downcast::<MergeWindow>().expect("a merge");
+                view.update(cx, |view, cx| view.save_copy(&copy, window, cx));
+            };
+            let (end, _, saving) =
+                remove_during_save(cx, view, merge(dir.path()), |_, _| {}, save, steps, || ());
+            let [problem] = end.problems.as_slice() else {
+                panic!("one problem, {view:?}, after {steps} steps: {:?}", end.problems);
+            };
+            assert!(problem.contains("missing"), "{problem}");
             if !saving {
                 break;
             }
