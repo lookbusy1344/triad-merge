@@ -141,6 +141,10 @@ let view = panes.view();
 
 `triad_embed::id_chip(id, unique, IdKind::Change, cx)` shows a change ID on its chip, and `IdKind::Commit` a commit ID. The host gives the text, which has 8 characters in the windows of triad. It also gives the number of characters that name the commit alone, which stand out, or `None`. The `color-change-id` and `color-commit-id` settings give the colours from `init`.
 
+## Show a path as in triad
+
+`triad_embed::shown_path(path)` gives the path of a file in a repository with the separator of the platform: `\` on Windows, `/` on macOS and Linux. Use it only for text that a window shows. The requests and the errors of triad have `/` in their paths.
+
 ## Use the toolbar of triad
 
 A window of the host can have the title bar and the toolbar of the merge window:

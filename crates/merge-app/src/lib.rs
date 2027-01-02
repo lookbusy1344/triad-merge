@@ -100,6 +100,7 @@ pub use merge_session::ExitCode;
 use merge_view::local_time::LocalOffset;
 pub use run::run;
 pub use settings_file::{OpenError as EditorError, open_in_editor};
+pub use strings::shown_path;
 pub use window::{MergeWindow, OpenError, Opening, WindowSettings, open};
 
 /// Give the windows `colours`' ID chips, and hold them, and the title bars and prompts macOS

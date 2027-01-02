@@ -40,6 +40,8 @@ pub use merge_app::scale::{at_base, factor, factor_in, pixels, small_field, wind
 /// The chip that the triad windows show a change ID or a commit ID on. Its colours are the
 /// `color-change-id` and `color-commit-id` settings.
 pub use merge_app::short_id_chip as id_chip;
+/// The path of a file in a repository as the windows show it: with `\` on Windows.
+pub use merge_app::shown_path;
 use merge_app::window::Watching;
 /// Open a file, such as the settings file, in the default text editor.
 pub use merge_app::{EditorError, open_in_editor};

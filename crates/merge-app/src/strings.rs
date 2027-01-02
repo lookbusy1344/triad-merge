@@ -82,7 +82,8 @@ pub(crate) fn visible(text: &SharedString) -> SharedString {
 
 /// `path` as a window shows it: with the separator of the platform. Paths have `/` between
 /// their components in the code, in JSON and in patches. A file name on Windows cannot hold `/`.
-pub(crate) fn shown_path(path: &str) -> Cow<'_, str> {
+#[must_use]
+pub fn shown_path(path: &str) -> Cow<'_, str> {
     if MAIN_SEPARATOR != '/' && path.contains('/') {
         Cow::Owned(path.replace('/', MAIN_SEPARATOR_STR))
     } else {
