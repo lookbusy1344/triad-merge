@@ -2524,6 +2524,9 @@ impl DiffWindow {
             self.reload_from(side, &text, read.map.as_ref(), window, cx);
             return;
         }
+        if self.session.knows(side, &text) {
+            return;
+        }
         let question = prompt::changed_on_disk(&pane.origin.name());
         let answer = window.prompt(
             PromptLevel::Warning,

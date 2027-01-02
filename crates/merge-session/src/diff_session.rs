@@ -288,6 +288,13 @@ impl DiffSession {
         Ok((!same && !own).then_some(text))
     }
 
+    /// Whether `text`, read from `side`'s file, is the last text of the file that the user saw or
+    /// saved. The edits of the side are then on top of it.
+    #[must_use]
+    pub fn knows(&self, side: Side, text: &Text) -> bool {
+        self.side(side).writes.knows(text.content(), text.encoding())
+    }
+
     /// Keep `side`'s edits over `text`, read from its file: the next save can replace it.
     pub fn keep_mine(&mut self, side: Side, text: &Text) {
         self.side_mut(side).writes.kept_over(text);

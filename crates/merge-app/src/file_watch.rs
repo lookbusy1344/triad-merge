@@ -25,9 +25,10 @@ pub(crate) struct Watch {
 /// Watch the files `paths` names, through their directories: editors save by writing a new
 /// file and renaming it over the old one, which a watch on the file itself would lose. Once
 /// changes settle for [`DISK_SETTLE`], `changed` hears of each changed file once, by its
-/// index in `paths`, in index order. Starting a platform watch can take seconds (`FSEvents`
-/// on macOS), so it starts off the UI thread. `health` hears why changes
-/// can go unseen, and `None` once the watch sees them all again.
+/// index in `paths`, in index order. It also hears of each regular file once as the watch
+/// starts, because a file can change after the window read it. Starting a platform watch can
+/// take seconds (`FSEvents` on macOS), so it starts off the UI thread. `health` hears why
+/// changes can go unseen, and `None` once the watch sees them all again.
 pub(crate) fn watch<V: 'static>(
     paths: &[Option<&Path>],
     cwd: &Path,
@@ -44,7 +45,7 @@ pub(crate) fn watch<V: 'static>(
     let (event_sender, event_receiver) =
         async_channel::unbounded::<notify::Result<notify::Event>>();
     let worker = cx.background_spawn(async move {
-        let mut targets = Targets::new(&paths, &cwd);
+        let targets = Targets::new(&paths, &cwd);
         let handler = move |event| {
             // Dropping the worker closes the receiver.
             let _ = event_sender.try_send(event);
@@ -54,7 +55,7 @@ pub(crate) fn watch<V: 'static>(
             let _ = sender.try_send(at);
         };
         let mut shown = None;
-        let mut report = |unseen: Vec<String>| {
+        let mut report = move |unseen: Vec<String>| {
             let now = (!unseen.is_empty()).then(|| unseen.join("\n"));
             if now != shown {
                 tracing::warn!(unseen = now.as_deref(), "the watch of the files changed state");
@@ -62,26 +63,9 @@ pub(crate) fn watch<V: 'static>(
                 shown = now;
             }
         };
-        let mut watcher = match notify::recommended_watcher(handler) {
-            Ok(watcher) => watcher,
-            Err(error) => return report(vec![error.to_string()]),
-        };
-        let mut subscribed = BTreeSet::new();
-        report(unseen(&targets, &update_watches(&mut watcher, &targets, &mut subscribed)));
-        while let Ok(event) = event_receiver.recv().await {
-            match event {
-                Ok(event) if !event.kind.is_access() => {
-                    let changed = targets.changed(&event.paths);
-                    // A replaced link may lead into another directory. Subscribe there
-                    // before the pane reads the new target.
-                    let refused = update_watches(&mut watcher, &targets, &mut subscribed);
-                    report(unseen(&targets, &refused));
-                    changed.into_iter().for_each(tell);
-                }
-                Ok(_) => {}
-                // The next event shows that the watcher operates again.
-                Err(error) => report(vec![error.to_string()]),
-            }
+        match notify::recommended_watcher(handler) {
+            Ok(watcher) => follow(watcher, targets, event_receiver, tell, report).await,
+            Err(error) => report(vec![error.to_string()]),
         }
     });
     let events = cx.spawn_in(window, async move |this, cx| {
@@ -113,8 +97,40 @@ pub(crate) fn watch<V: 'static>(
     Watch { _events: events, _failures: failures }
 }
 
+/// Subscribe `watcher` to the directories of `targets` and pass its `events` on, until they end.
+/// `tell` hears the index of each file to read, and `report` why changes can go unseen.
+async fn follow(
+    mut watcher: impl notify::Watcher,
+    mut targets: Targets,
+    events: Receiver<notify::Result<notify::Event>>,
+    tell: impl Fn(usize),
+    mut report: impl FnMut(Vec<String>),
+) {
+    let mut subscribed = BTreeSet::new();
+    report(unseen(&targets, &update_watches(&mut watcher, &targets, &mut subscribed)));
+    // No event tells of a change before the subscription.
+    targets.read_again().for_each(&tell);
+    while let Ok(event) = events.recv().await {
+        match event {
+            Ok(event) if !event.kind.is_access() => {
+                let changed = targets.changed(&event.paths);
+                // A replaced link may lead into another directory. Subscribe there
+                // before the pane reads the new target.
+                let refused = update_watches(&mut watcher, &targets, &mut subscribed);
+                report(unseen(&targets, &refused));
+                changed.into_iter().for_each(&tell);
+            }
+            Ok(_) => {}
+            // The next event shows that the watcher operates again.
+            Err(error) => report(vec![error.to_string()]),
+        }
+    }
+}
+
 /// The file names and aliases whose events reload each pane.
 struct Targets {
+    /// The files as the window names them, also those that the watch cannot resolve.
+    given: Vec<Option<PathBuf>>,
     names: Vec<Option<PathBuf>>,
     aliases: Vec<Aliases>,
     /// Why the watch does not see a file, from its path alone.
@@ -143,7 +159,8 @@ impl Targets {
             })
             .collect();
         let aliases = names.iter().map(|name| name.as_deref().map_or_default(aliases)).collect();
-        Self { names, aliases, unresolved }
+        let given = paths.iter().map(|path| path.as_deref().map(|path| cwd.join(path))).collect();
+        Self { given, names, aliases, unresolved }
     }
 
     fn changed(&mut self, paths: &[PathBuf]) -> Vec<usize> {
@@ -159,6 +176,15 @@ impl Targets {
             self.aliases[at] = self.names[at].as_deref().map_or_default(aliases);
         }
         changed
+    }
+
+    /// The files that can differ from what the window read before the watch started. A pipe or a
+    /// device gives its bytes only one time, so it is none of them.
+    fn read_again(&self) -> impl Iterator<Item = usize> {
+        self.given.iter().enumerate().filter_map(|(at, path)| {
+            let metadata = std::fs::metadata(path.as_deref()?);
+            metadata.map_or(true, |metadata| metadata.is_file()).then_some(at)
+        })
     }
 
     fn directories(&self) -> BTreeSet<PathBuf> {
@@ -329,6 +355,79 @@ mod tests {
     #[test]
     fn one_event_reads_its_file_alone() {
         assert_eq!(changed(&[1]), [1]);
+    }
+
+    /// A platform watcher that notes each subscription.
+    struct Platform(async_channel::Sender<Step>);
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Step {
+        Subscribed(PathBuf),
+        Told(usize),
+    }
+
+    impl notify::Watcher for Platform {
+        fn new<F: notify::EventHandler>(_: F, _: notify::Config) -> notify::Result<Self> {
+            panic!("the test makes the watcher")
+        }
+
+        fn watch(&mut self, path: &Path, _: notify::RecursiveMode) -> notify::Result<()> {
+            self.0.try_send(Step::Subscribed(path.to_owned())).expect("open channel");
+            Ok(())
+        }
+
+        fn unwatch(&mut self, _: &Path) -> notify::Result<()> {
+            Ok(())
+        }
+
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    /// The steps of a watch of `paths` that hears no event.
+    fn start(cx: &gpui_kit::TestAppContext, paths: &[Option<PathBuf>]) -> Vec<Step> {
+        let (sender, steps) = async_channel::unbounded();
+        let (_, no_events) = async_channel::bounded(1);
+        let tell = {
+            let sender = sender.clone();
+            move |at| sender.try_send(Step::Told(at)).expect("open channel")
+        };
+        let report = |unseen| assert_eq!(unseen, Vec::<String>::new());
+        let targets = Targets::new(paths, Path::new(""));
+        let follow = follow(Platform(sender), targets, no_events, tell, report);
+        cx.foreground_executor().block_test(follow);
+        std::iter::from_fn(|| steps.try_recv().ok()).collect()
+    }
+
+    /// A file can change after the window read it and before the subscription.
+    #[gpui_kit::test]
+    fn the_watch_tells_of_each_file_once_after_it_subscribes(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("file");
+        std::fs::write(&file, "a").expect("the file writes");
+        let deleted = dir.path().join("deleted");
+        assert_eq!(
+            start(cx, &[Some(file), None, Some(deleted)]),
+            [Step::Subscribed(canonical(&dir)), Step::Told(0), Step::Told(2)]
+        );
+    }
+
+    /// The pane then shows why it keeps its text.
+    #[gpui_kit::test]
+    fn the_start_of_the_watch_tells_of_a_file_whose_directory_is_gone(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(start(cx, &[Some(dir.path().join("gone").join("file"))]), [Step::Told(0)]);
+    }
+
+    /// `/dev/null` stands for a pipe, which gives its bytes only one time.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn the_start_of_the_watch_tells_of_no_device(cx: &mut gpui_kit::TestAppContext) {
+        let paths = [Some(PathBuf::from("/dev/null"))];
+        assert_eq!(start(cx, &paths), [Step::Subscribed(PathBuf::from("/dev"))]);
     }
 
     fn canonical(dir: &tempfile::TempDir) -> PathBuf {

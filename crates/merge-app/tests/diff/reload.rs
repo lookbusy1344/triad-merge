@@ -364,3 +364,28 @@ fn a_change_on_disk_after_a_reload_is_not_taken_for_the_windows_save(cx: &mut Te
     disk_changed(cx, &o, Side::Left);
     assert_eq!(texts(cx, &o.view, Side::Left).0, "xa\n");
 }
+
+/// The start of the watch reads each file again, and most files did not change.
+#[gpui_kit::test]
+fn a_read_of_the_same_text_keeps_the_edits_and_asks_nothing(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    type_at(cx, &o, Side::Left, 0, "x");
+    disk_changed(cx, &o, Side::Left);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(texts(cx, &o.view, Side::Left).0, "xa\n");
+}
+
+/// The file goes back to the text that the window opened while the question is open.
+#[gpui_kit::test]
+fn reload_takes_the_disk_when_it_holds_the_opened_text_again(cx: &mut TestAppContext) {
+    let files = Files::new("a\n", "b\n");
+    let o = open(cx, &files);
+    type_at(cx, &o, Side::Left, 0, "x");
+    std::fs::write(files.path(Side::Left), "new\n").expect("left");
+    disk_changed(cx, &o, Side::Left);
+    std::fs::write(files.path(Side::Left), "a\n").expect("left");
+    cx.simulate_prompt_answer(RELOAD);
+    cx.run_until_parked();
+    assert_eq!(texts(cx, &o.view, Side::Left), ("a\n".to_owned(), "a\n".to_owned()));
+}

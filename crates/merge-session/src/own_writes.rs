@@ -136,6 +136,11 @@ impl OwnWrites {
         self.seen(FileText::from_text(text));
     }
 
+    /// Whether `text` in `encoding` is the last text of the file that the user saw or saved.
+    pub(crate) fn knows(&self, text: &str, encoding: Encoding) -> bool {
+        self.known.is(text, encoding)
+    }
+
     /// Whether the file holding `text` in `encoding` is one of the window's own writes.
     pub(crate) fn holds(&self, text: &str, encoding: Encoding) -> bool {
         let own = |w: &FileText| w.is(text, encoding);
