@@ -13,6 +13,7 @@ use merge_app::settings_banner::BANNER_ID;
 use merge_app::window::JOURNAL_DEBOUNCE;
 use merge_app::{FormError, MergeWindow};
 use merge_core::diff2::Side;
+use merge_core::testing::patch_headers;
 use merge_core::text::DecodeError;
 use tempfile::TempDir;
 use triad_embed::{
@@ -1129,12 +1130,10 @@ mod jj_repo {
             copied_patch(cx, shown)
         };
         let [edited, new] = ["a.txt", "new.txt"].map(|name| root(&fixture).join(name));
-        let (edited, new) = (edited.display(), new.display());
-        assert_eq!(
-            patch(cx, "a.txt"),
-            format!("--- {edited}\n+++ {edited}\n@@ -1 +1 @@\n-a\n+b\n")
-        );
-        assert_eq!(patch(cx, "new.txt"), format!("--- /dev/null\n+++ {new}\n@@ -0,0 +1 @@\n+n\n"));
+        let headers = patch_headers(&edited, &edited);
+        assert_eq!(patch(cx, "a.txt"), format!("{headers}@@ -1 +1 @@\n-a\n+b\n"));
+        let headers = patch_headers(Path::new("/dev/null"), &new);
+        assert_eq!(patch(cx, "new.txt"), format!("{headers}@@ -0,0 +1 @@\n+n\n"));
     }
 
     fn root(fixture: &Fixture) -> &Path {

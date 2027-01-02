@@ -27,6 +27,7 @@ vcs.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+merge-core = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 vcs-jj = { workspace = true, features = ["testing"] }
 
