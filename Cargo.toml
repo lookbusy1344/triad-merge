@@ -107,7 +107,7 @@ rand = "0.10"
 rand_chacha = "0.10"
 # Already in the tree through gpui; word-merges conflicts in parallel (DESIGN.md §B6).
 rayon = "1.12"
-smallvec = "1.16"
+smallvec = "2.0"
 # The catalogues' language tags, checked at compile time. Already in the tree through
 # fluent-bundle.
 unic-langid = { version = "0.9", features = ["macros"] }
