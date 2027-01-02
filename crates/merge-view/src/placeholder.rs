@@ -18,7 +18,7 @@ pub struct Placeholder {
     pub line: Line,
     pub region: RegionIx,
     /// The sides whose deletion it shows, in pick order. Empty for a region picked as nothing.
-    pub sources: SmallVec<[Source; 2]>,
+    pub sources: SmallVec<Source, 2>,
     /// The base lines the sides deleted, or for an empty pick the region's longest input.
     pub lines: usize,
 }
@@ -88,8 +88,6 @@ fn in_region(doc: &MergeDocument, region: RegionIx) -> Vec<Placeholder> {
 mod tests {
     use merge_core::document::Command;
     use merge_core::testing::doc;
-
-    use smallvec::smallvec;
 
     use super::*;
 
@@ -162,7 +160,7 @@ mod tests {
     fn a_deletion_on_both_sides_shares_one_placeholder() {
         let doc = doc("a\nb\nc\nz\n", "a\nz\n", "a\nz\n");
         assert_eq!(doc.regions()[1].kind, Kind::AllSame);
-        let both: SmallVec<[Source; 2]> = smallvec![LEFT, RIGHT];
+        let both: SmallVec<Source, 2> = SmallVec::from([LEFT, RIGHT]);
         assert_eq!(placeholders(&doc), [at(1, RegionIx::new(1), &both, 2)]);
     }
 

@@ -66,7 +66,7 @@ impl FromIterator<usize> for InputSet {
 #[must_use]
 pub fn distinct_bases(inputs: &Inputs) -> InputSet {
     let text = |index: usize| inputs.bases()[index].content();
-    let mut distinct: SmallVec<[usize; PANES]> = SmallVec::new();
+    let mut distinct: SmallVec<usize, PANES> = SmallVec::new();
     for index in 0..inputs.bases().len() {
         if !distinct.iter().any(|&first| text(first) == text(index)) {
             distinct.push(index);
@@ -87,7 +87,7 @@ pub enum Column {
 impl PaneSet {
     /// The input each pane shows, in order.
     #[must_use]
-    pub fn sources(self) -> SmallVec<[Source; PANES]> {
+    pub fn sources(self) -> SmallVec<Source, PANES> {
         self.shown().into_iter().filter(|&source| !self.is_collapsed(source)).collect()
     }
 
@@ -155,7 +155,7 @@ impl PaneSet {
     /// collapsed input counts, so its strip has a row for each of its conflicts, and no row
     /// moves when it collapses.
     #[must_use]
-    pub fn shown(self) -> SmallVec<[Source; PANES]> {
+    pub fn shown(self) -> SmallVec<Source, PANES> {
         match self {
             PaneSet::LeftRight => [Source::Side(0), Source::Side(1)].into_iter().collect(),
             PaneSet::LeftBaseRight => {
@@ -212,7 +212,7 @@ impl PaneSet {
 
     /// The panes and the strips, in the order of [`Self::shown`].
     #[must_use]
-    pub fn columns(self) -> SmallVec<[Column; PANES]> {
+    pub fn columns(self) -> SmallVec<Column, PANES> {
         let mut pane = 0..;
         self.shown()
             .into_iter()
@@ -283,7 +283,7 @@ pub fn number_digits(last: usize) -> usize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub region: RegionIx,
-    pub cells: SmallVec<[Option<usize>; PANES]>,
+    pub cells: SmallVec<Option<usize>, PANES>,
 }
 
 /// The document lacks an input a pane shows.
@@ -353,7 +353,7 @@ impl fmt::Display for RowIx {
 /// Row counts per region. Finding a row's region and a region's first row cost O(log n).
 #[derive(Debug, Clone)]
 pub struct RowMap {
-    sources: SmallVec<[Source; PANES]>,
+    sources: SmallVec<Source, PANES>,
     rows: RegionLengths,
 }
 

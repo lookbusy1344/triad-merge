@@ -57,9 +57,9 @@ struct Replaced {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expanded<'a> {
     text: Cow<'a, str>,
-    replaced: SmallVec<[Replaced; INLINE_REPLACEMENTS]>,
+    replaced: SmallVec<Replaced, INLINE_REPLACEMENTS>,
     /// The marks, in bytes of the drawn text.
-    marks: SmallVec<[(Range<usize>, Mark); INLINE_REPLACEMENTS]>,
+    marks: SmallVec<(Range<usize>, Mark), INLINE_REPLACEMENTS>,
     /// The length of the line without its ending.
     body: usize,
 }

@@ -34,12 +34,12 @@ pub enum CellSpans {
     WholeLine,
 }
 
-type RowSpans = SmallVec<[CellSpans; PANES]>;
+type RowSpans = SmallVec<CellSpans, PANES>;
 
 /// Spans per row, cached by region.
 #[derive(Debug)]
 pub struct Highlights {
-    sources: SmallVec<[Source; PANES]>,
+    sources: SmallVec<Source, PANES>,
     /// Most recently used last. Each region maps its row offsets to their spans.
     cache: Vec<(RegionIx, HashMap<usize, RowSpans>)>,
     /// Rows computed, for tests of the cache.

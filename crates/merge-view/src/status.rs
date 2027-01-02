@@ -192,7 +192,7 @@ pub fn pane_headings<'a>(
     panes: PaneSet,
     names: &'a FileNames,
     name: impl Fn(Role) -> Cow<'static, str>,
-) -> SmallVec<[PaneHeading<'a>; PANES]> {
+) -> SmallVec<PaneHeading<'a>, PANES> {
     let labels = doc.labels();
     panes
         .sources()
@@ -338,7 +338,7 @@ mod tests {
         doc: &'a MergeDocument,
         panes: PaneSet,
         names: &'a FileNames,
-    ) -> SmallVec<[Cow<'a, str>; PANES]> {
+    ) -> SmallVec<Cow<'a, str>, PANES> {
         pane_headings(doc, panes, names, Role::english)
             .into_iter()
             .map(|heading| heading.title)

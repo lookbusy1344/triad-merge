@@ -18,7 +18,7 @@ use crate::local_time::LocalOffset;
 const SHOWN: usize = 3;
 
 /// The input lines a result line shows, in order of preference.
-pub type Shown = SmallVec<[(Source, usize); SHOWN]>;
+pub type Shown = SmallVec<(Source, usize), SHOWN>;
 
 /// An origin by place: its input, and its index in that input's annotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
