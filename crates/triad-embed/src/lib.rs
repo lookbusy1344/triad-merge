@@ -320,7 +320,9 @@ pub fn open_diff(
     on_end: impl FnOnce(End, &mut App) + 'static,
     cx: &mut App,
 ) -> Task<Result<Option<AnyWindowHandle>, OpenError>> {
-    let Some(Host { settings_file, ignored_keys, .. }) = cx.try_global::<Host>().cloned() else {
+    let Some(Host { settings_file, ignored_keys, write_queue, .. }) =
+        cx.try_global::<Host>().cloned()
+    else {
         return Task::ready(Err(OpenError::NotInitialised));
     };
     let reading =
@@ -331,8 +333,9 @@ pub fn open_diff(
         let Revisions { root, commits } = revisions;
         let versions = FileVersions { root, commits, path, titles, bytes };
         let (finish, _) = finish(on_end);
-        let open =
-            |finish, cx: &mut App| merge_app::open_versions(versions, settings, errors, finish, cx);
+        let open = |finish, cx: &mut App| {
+            merge_app::open_versions(versions, settings, errors, write_queue, finish, cx)
+        };
         claimed(finish, open, cx).await
     })
 }

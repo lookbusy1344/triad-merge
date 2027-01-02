@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::image_window::{ImagePair, ImageSide};
@@ -29,7 +30,7 @@ use merge_session::resolve::{Destination, ResolveError, Snapshot};
 use merge_session::semantics::Caller;
 use merge_session::{SessionError, WindowForm};
 use merge_view::status::FileNames;
-use vcs::{CommitId, RepoKind, RevSpec};
+use vcs::{CommitId, RepoKind, RevSpec, WriteQueue};
 
 use crate::absorb_window::{self, AbsorbStart, Handed};
 use crate::conflict_view::Opened;
@@ -128,6 +129,8 @@ pub fn open_form(
 /// Open the read-only diff window of one file at two revisions, in the application `cx`, which
 /// runs already. Two images open the image window. The task and `finish` operate as those of
 /// [`open_form`]. A bad line of the settings file, `errors`, shows in the banner of the window.
+/// A read of the repository can merge concurrent operations, which waits for its turn in
+/// `write_queue`.
 ///
 /// # Errors
 ///
@@ -137,10 +140,14 @@ pub fn open_versions(
     versions: FileVersions,
     settings: Stored,
     errors: Vec<String>,
+    write_queue: Option<Arc<dyn WriteQueue>>,
     finish: Finish,
     cx: &mut App,
 ) -> Task<Result<Option<AnyWindowHandle>, FormError>> {
-    let loading = cx.background_spawn(async move { load_versions(versions, &settings, errors) });
+    let loading = cx.background_spawn(async move {
+        let discovery = Discovery::default().with_write_queue(write_queue);
+        load_versions(versions, &settings, errors, discovery)
+    });
     open_loaded(loading, finish, |_| {}, cx)
 }
 
@@ -969,6 +976,7 @@ fn load_versions(
     versions: FileVersions,
     stored: &Stored,
     errors: Vec<String>,
+    discovery: Discovery,
 ) -> Result<Loaded, FormError> {
     let FileVersions { root, commits, path, titles, bytes: [left, right] } = versions;
     let [left_title, right_title] = titles;
@@ -992,7 +1000,7 @@ fn load_versions(
         bytes.map(Text::decode).transpose().map(|text| revision_side(title, text))
     };
     let (left, right) = (side(left_title, left)?, side(right_title, right)?);
-    let repo = Discovery::default().with_limit(base.limit).find([root.as_path()]);
+    let repo = discovery.with_limit(base.limit).find([root.as_path()]);
     let kind = repo.kind();
     let origins = DiffLookup::Versions {
         path: path.clone().into(),

@@ -1358,6 +1358,31 @@ mod jj_repo {
         assert_eq!(now, state(), "a write after the last turn");
     }
 
+    /// The lookup of the line origins merges the concurrent operations.
+    #[gpui_kit::test]
+    fn a_diff_of_two_versions_merges_operations_in_a_turn(cx: &mut TestAppContext) {
+        let fixture = Fixture::new();
+        let first = fixture.commit("first", &[("a.txt", b"a\n")]);
+        let second = fixture.commit("second", &[("a.txt", b"b\n")]);
+        fixture.diverge_over(&first);
+        let path = fixture.root().to_owned();
+        let state = move || op_heads_at(&path);
+        let queue = Turns::new(state.clone());
+        let options = Options { write_queue: Some(Arc::clone(&queue) as _), ..options() };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            triad_embed::init(options, cx);
+        });
+        let before = state();
+        let commits = [&first, &second].map(|commit| Some(commit.commit.clone()));
+        let revisions = Revisions { root: root(&fixture).to_owned(), commits };
+        window(open_revisions(cx, revisions, [Some(b"a\n"), Some(b"b\n")]).0);
+        let after = state();
+        assert_ne!(before, after, "the lookup merges the operations");
+        let states: Vec<_> = queue.taken().into_iter().map(|turn| turn.states).collect();
+        assert_eq!(states, [[before, after]]);
+    }
+
     const CONFLICTED: &str = "a.txt";
 
     /// A commit of `fixture` that merges `left` and `right`, which conflict in `a.txt`.
